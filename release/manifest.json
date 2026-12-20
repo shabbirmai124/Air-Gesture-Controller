@@ -1,0 +1,21 @@
+{
+  "version": "1.0.0",
+  "model": "MediaPipe Hand Landmarker float16 v1",
+  "artifacts": [
+    {
+      "path": "release/air-gesture-web-1.0.0.zip",
+      "bytes": 13825887,
+      "sha256": "769712a33d586c0b745bbb09cfbfed908b9d7269d9dee7b456c0faa44ba1faf4"
+    },
+    {
+      "path": "models/hand_landmarker.task",
+      "bytes": 7819105,
+      "sha256": "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1"
+    },
+    {
+      "path": "release/AirGesture.exe",
+      "bytes": 127467099,
+      "sha256": "ef135899ba59ec3527d0082c0912b980cd60cb7e44ca9f48df4fa5601e7cc7c9"
+    }
+  ]
+}

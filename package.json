@@ -1,22 +1,27 @@
 {
-  "name": "desk-hologram-portal",
+  "name": "air-gesture-controller",
   "private": true,
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite --host 0.0.0.0 --port 3000",
-    "build": "tsc --noEmit && vite build",
+    "dev": "vite",
+    "build": "vite build",
     "preview": "vite preview --host 0.0.0.0 --port 3000",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test": "node scripts/run-qa-runner.mjs",
+    "verify:model": "node scripts/verify-model.mjs"
   },
   "dependencies": {
-    "qrcode": "^1.5.4",
-    "three": "^0.174.0"
-  },
-  "devDependencies": {
-    "@types/qrcode": "^1.5.5",
-    "@types/three": "^0.174.0",
-    "typescript": "^5.7.3",
-    "vite": "^6.2.0"
+    "@mediapipe/tasks-vision": "^1.5.0",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "lucide-react": "^1.94.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
   }
 }

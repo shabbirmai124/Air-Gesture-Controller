@@ -1,6 +1,7 @@
 {
-  "name": "Desk Hologram Portal",
-  "description": "Cross-device WebAR hologram portal placing an interactive 3D jet turbine core and floating telemetry data cards onto a real desk using WebXR, iOS live camera mode, or a desktop 3D virtual desk studio.",
-  "requestFramePermissions": ["camera"],
-  "majorCapabilities": []
+  "name": "Air Gesture Controller",
+  "description": "Real-time browser hand-tracking and air gesture studio with live webcam recognition, interactive simulation pad, air canvas, slide deck, and media controls.",
+  "requestFramePermissions": [
+    "camera"
+  ]
 }

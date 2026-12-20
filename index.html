@@ -2,40 +2,26 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
-    />
-    <meta name="theme-color" content="#050a12" />
-    <title>Desk Hologram Portal</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Air Gesture Controller</title>
     <meta
       name="description"
-      content="Cross-device WebAR hologram portal placing an interactive 3D jet turbine core and floating telemetry data cards onto a real desk using WebXR, iOS live camera mode, or a desktop 3D virtual desk studio."
+      content="Real-time browser hand-tracking and air gesture studio with live webcam recognition, interactive simulation pad, air canvas, slide deck, and media controls."
     />
-    <meta property="og:title" content="Desk Hologram Portal" />
+    <meta property="og:title" content="Air Gesture Controller" />
     <meta
       property="og:description"
-      content="Interactive 3D holographic turbine core and live telemetry cards anchored to your desk across Android WebXR, iOS Safari, and Desktop."
+      content="Real-time browser hand-tracking and air gesture studio with live webcam recognition, interactive simulation pad, air canvas, slide deck, and media controls."
     />
-    <meta property="og:type" content="website" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
   </head>
-  <body>
-    <div id="app">
-      <!-- Live rear camera feed used exclusively in Tier 2 (iOS Safari / non-WebXR mobile) -->
-      <video
-        id="camera-video"
-        class="camera-video hidden"
-        playsinline
-        muted
-        autoplay
-      ></video>
-
-      <!-- Isolated WebGL mount container (Three.js owns the canvas inside) -->
-      <div id="canvas-container" class="canvas-container" aria-hidden="true"></div>
-
-      <!-- UI & WebXR DOM Overlay root -->
-      <div id="ui-overlay" class="ui-overlay"></div>
-    </div>
-    <script type="module" src="/src/main.ts"></script>
+  <body class="bg-[#0F1115] text-[#ECEEF2] antialiased selection:bg-[#3B82F6]/30 selection:text-white">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

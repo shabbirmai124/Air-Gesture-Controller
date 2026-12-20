@@ -1,0 +1,99 @@
+[
+  {
+    "id": "QA-01",
+    "name": "Pinch at three scales",
+    "file": "QA-01.jsonl.gz",
+    "profile": "music",
+    "expected": {
+      "play_pause": 3
+    }
+  },
+  {
+    "id": "QA-02",
+    "name": "Pinch boundary hover",
+    "file": "QA-02.jsonl.gz",
+    "profile": "music",
+    "expected": {
+      "volume": 1,
+      "volume_end": 1
+    },
+    "check": "hover"
+  },
+  {
+    "id": "QA-03",
+    "name": "Swipe and retraction",
+    "file": "QA-03.jsonl.gz",
+    "profile": "music",
+    "expected": {
+      "next": 10,
+      "previous": 10
+    }
+  },
+  {
+    "id": "QA-04",
+    "name": "Conversational gestures inside the box",
+    "file": "QA-04.jsonl.gz",
+    "profile": "music",
+    "expected": {},
+    "profiles": [
+      "music",
+      "slides",
+      "game"
+    ]
+  },
+  {
+    "id": "QA-05",
+    "name": "Rate-limited volume slide",
+    "file": "QA-05.jsonl.gz",
+    "profile": "music",
+    "expected": {},
+    "check": "volume"
+  },
+  {
+    "id": "QA-06",
+    "name": "Tracking loss releases game hold",
+    "file": "QA-06.jsonl.gz",
+    "profile": "game",
+    "expected": {
+      "jump_down": 1,
+      "jump_up": 1
+    },
+    "check": "dropout"
+  },
+  {
+    "id": "QA-07",
+    "name": "Background hand jump",
+    "file": "QA-07.jsonl.gz",
+    "profile": "music",
+    "expected": {},
+    "check": "ownership"
+  },
+  {
+    "id": "QA-08",
+    "name": "Rejected blur and noisy landmarks",
+    "file": "QA-08.jsonl.gz",
+    "profile": "music",
+    "expected": {}
+  },
+  {
+    "id": "QA-09",
+    "name": "Out-of-zone reaching",
+    "file": "QA-09.jsonl.gz",
+    "profile": "music",
+    "expected": {},
+    "profiles": [
+      "music",
+      "slides",
+      "game"
+    ]
+  },
+  {
+    "id": "QA-10",
+    "name": "Brief and sustained fist",
+    "file": "QA-10.jsonl.gz",
+    "profile": "music",
+    "expected": {
+      "mute": 1
+    }
+  }
+]

@@ -1,0 +1,20 @@
+{
+  "runtime": {"cpu_threads": 2},
+  "camera": {"index": 0, "width": 640, "height": 480, "fps": 30, "retry_ms": 1000},
+  "vision": {"detection": 0.65, "presence": 0.60, "tracking": 0.55},
+  "zone": {"left": 0.18, "top": 0.35, "right": 0.82, "bottom": 0.95},
+  "filter": {"min_cutoff": 1.0, "beta": 0.007, "d_cutoff": 1.0},
+  "gestures": {
+    "pinch_engage": 0.28, "pinch_release": 0.38, "pinch_hold_ms": 150,
+    "volume_hold_ms": 500, "fist_hold_ms": 800, "wake_hold_ms": 1000,
+    "swipe_window_ms": 300, "swipe_speed": 1.5, "swipe_distance": 0.85,
+    "swipe_dominance": 2.0, "swipe_lock_ms": 850, "toggle_cooldown_ms": 600,
+    "dropout_frames": 5, "ownership_lock_ms": 1500, "sleep_ms": 15000, "axis_deadband": 0.025, "axis_interval_ms": 60
+  },
+  "hotkeys": {"pause": "<ctrl>+<alt>+p", "music": "<ctrl>+<alt>+1", "slides": "<ctrl>+<alt>+2", "game": "<ctrl>+<alt>+3"},
+  "profiles": {
+    "music": {"pointer_cutoff": 1.0, "landmark_filter": {"min_cutoff": 1.0, "beta": 0.007, "d_cutoff": 1.0}, "bindings": {"play_pause": "play_pause", "next": "next", "previous": "previous", "mute": "mute", "volume": "volume"}},
+    "slides": {"pointer_cutoff": 0.6, "landmark_filter": {"min_cutoff": 1.0, "beta": 0.007, "d_cutoff": 1.0}, "bindings": {"next": "next", "previous": "previous", "pointer": "pointer"}},
+    "game": {"pointer_cutoff": 1.8, "landmark_filter": {"min_cutoff": 1.6, "beta": 0.007, "d_cutoff": 1.0}, "bindings": {"steer": "steer", "jump_down": "jump_down", "boost": "boost"}}
+  }
+}

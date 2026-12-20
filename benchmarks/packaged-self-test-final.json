@@ -1,0 +1,10 @@
+{
+  "camera_used": false,
+  "desktop_actions_sent": false,
+  "model_ready": true,
+  "test_frame_detected": false,
+  "opencv": "4.12.0",
+  "keyboard_adapter": true,
+  "audio_endpoint_available": true,
+  "ok": true
+}

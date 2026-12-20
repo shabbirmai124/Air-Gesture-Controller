@@ -1,0 +1,114 @@
+[
+  {
+    "id": "QA-01",
+    "name": "Distance invariance",
+    "file": "QA-01.jsonl.gz",
+    "profile": "music",
+    "expected": {
+      "play_pause": 3
+    },
+    "check": null
+  },
+  {
+    "id": "QA-02",
+    "name": "Aspect ratio invariance",
+    "file": "QA-02.jsonl.gz",
+    "profile": "music",
+    "expected": {
+      "play_pause": 2
+    },
+    "check": "aspect"
+  },
+  {
+    "id": "QA-03",
+    "name": "Hysteresis hover",
+    "file": "QA-03.jsonl.gz",
+    "profile": "music",
+    "expected": {
+      "volume": 1,
+      "volume_end": 1
+    },
+    "check": null
+  },
+  {
+    "id": "QA-04",
+    "name": "Wave and fast retraction",
+    "file": "QA-04.jsonl.gz",
+    "profile": "music",
+    "expected": {
+      "next": 1
+    },
+    "check": null
+  },
+  {
+    "id": "QA-05",
+    "name": "Conversational motion",
+    "file": "QA-05.jsonl.gz",
+    "profile": "music",
+    "expected": {},
+    "check": null
+  },
+  {
+    "id": "QA-06",
+    "name": "Pinch slide volume",
+    "file": "QA-06.jsonl.gz",
+    "profile": "music",
+    "expected": {
+      "volume_end": 1
+    },
+    "check": "volume"
+  },
+  {
+    "id": "QA-07",
+    "name": "Mid-gesture dropout",
+    "file": "QA-07.jsonl.gz",
+    "profile": "game",
+    "expected": {
+      "jump_down": 1,
+      "jump_up": 1
+    },
+    "check": "dropout"
+  },
+  {
+    "id": "QA-08",
+    "name": "Background hand crossing",
+    "file": "QA-08.jsonl.gz",
+    "profile": "music",
+    "expected": {},
+    "check": null
+  },
+  {
+    "id": "QA-09",
+    "name": "Low-light rejected frames",
+    "file": "QA-09.jsonl.gz",
+    "profile": "music",
+    "expected": {},
+    "check": null
+  },
+  {
+    "id": "QA-10",
+    "name": "Out-of-zone reach",
+    "file": "QA-10.jsonl.gz",
+    "profile": "music",
+    "expected": {},
+    "check": null
+  },
+  {
+    "id": "QA-11",
+    "name": "Short and sustained fist",
+    "file": "QA-11.jsonl.gz",
+    "profile": "music",
+    "expected": {
+      "mute": 1
+    },
+    "check": null
+  },
+  {
+    "id": "QA-12",
+    "name": "Runtime fault recovery",
+    "file": "QA-12.jsonl.gz",
+    "profile": "music",
+    "expected": {},
+    "check": "runtime"
+  }
+]

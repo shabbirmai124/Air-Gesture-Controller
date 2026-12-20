@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111815"><meta name="description" content="Local webcam gesture studio for media, slides and games.">
+  <link rel="manifest" href="./manifest.webmanifest"><link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./style.css"><title>Air Gesture Studio</title>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">✳</span><span>Air Gesture <strong>Studio</strong></span></div>
+    <span class="local-tag"><i></i> On-device processing</span>
+  </header>
+  <main>
+    <section class="intro"><div class="eyebrow">CONTROL WORKSPACE</div><h1>Gesture studio</h1>
+      <p>Practice hands-free controls with your webcam. Video stays on this device.</p></section>
+    <div class="workspace">
+      <section class="camera-card" aria-label="Camera monitor">
+        <div class="card-head"><div><span class="eyebrow">LIVE MONITOR</span><h2>Camera view</h2></div><span id="state" class="badge sleeping">Sleeping</span></div>
+        <div class="viewport" id="viewport">
+          <video id="video" autoplay playsinline muted></video><canvas id="hud"></canvas>
+          <div id="placeholder" class="placeholder"><div class="camera-icon">◉</div><strong>Camera is off</strong><span>Start the camera to begin practice.</span></div>
+          <span class="view-label" id="view-label">CAM 01</span>
+        </div>
+        <div class="monitor-footer"><div class="metrics"><span><b id="fps">—</b> FPS</span><span><b id="latency">—</b> ms</span><span id="delegate">Vision idle</span></div>
+          <div class="buttons"><button id="start" class="primary">Start camera</button><button id="pause" disabled>Pause</button><button id="stop" disabled>Stop</button></div></div>
+        <div class="signal"><span>Pinch ratio</span><div class="meter"><i id="meter-fill"></i><em id="engage-mark"></em><em id="release-mark"></em></div><b id="ratio">—</b></div>
+        <p id="notice" class="notice" role="status">Camera access starts only when you choose Start camera.</p>
+      </section>
+      <aside class="side">
+        <section class="panel"><div class="eyebrow">01 / CONTROL</div><h2>Profile</h2>
+          <div class="profiles" role="group" aria-label="Gesture profile">
+            <button data-profile="music" class="selected">Music</button><button data-profile="slides">Slides</button><button data-profile="game">Game</button>
+          </div>
+          <p id="guide" class="muted"></p><div class="divider"></div>
+          <div class="setting"><label for="resolution">Camera resolution</label><select id="resolution"><option value="480">640 × 480</option><option value="720">1280 × 720</option></select></div>
+          <button id="calibrate" class="wide" disabled>Calibrate gestures</button>
+          <button id="vision-test" class="wide">Check local vision model</button>
+          <label class="sound-option"><input type="checkbox" id="sounds"> Sound cues</label>
+        </section>
+        <section class="panel"><div class="eyebrow">02 / PRACTICE</div><h2 id="target-title">Music player</h2>
+          <div id="music-target" class="target">
+            <div class="track"><span class="disc">♪</span><div><strong id="track-name">Local audio</strong><small id="track-status">Choose a file to play</small></div></div>
+            <audio id="audio" controls></audio><label class="file-label">Choose audio files<input id="audio-file" type="file" accept="audio/*" multiple></label>
+          </div>
+          <div id="slides-target" class="target" hidden><div class="slide" id="slide"><span id="slide-count"></span><strong id="slide-title"></strong><p id="slide-text"></p><i id="pointer"></i></div>
+            <div class="buttons"><button id="prev-slide">Previous</button><button id="next-slide">Next</button></div></div>
+          <div id="game-target" class="target" hidden><canvas id="game" width="480" height="260"></canvas><p class="muted">Move your palm to steer. Pinch to jump.</p><button id="reset-game">Restart game</button></div>
+        </section>
+      </aside>
+    </div>
+    <section class="bottom"><div><div class="eyebrow">03 / ACTIVITY</div><h2>Recent gestures</h2></div><ol id="events"><li>No gestures yet.</li></ol></section>
+    <footer>Local camera processing · No video recording · Press Esc to pause while this tab is focused</footer>
+  </main>
+  <dialog id="wizard"><div class="eyebrow">PERSONAL SETUP</div><h2>Gesture calibration</h2><p id="wizard-prompt"></p><p id="wizard-message" class="muted"></p><button id="cancel-cal">Cancel</button></dialog>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

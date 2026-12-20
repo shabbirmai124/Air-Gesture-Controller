@@ -1,0 +1,16 @@
+{
+  "measurement": "CPU inference on blank RGB frames, no camera or action dispatch",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "processor": "Intel64 Family 6 Model 165 Stepping 5, GenuineIntel",
+  "python": "3.12.6",
+  "resolution": "640x480",
+  "frames": 300,
+  "mean_ms": 12.57,
+  "p95_ms": 12.983,
+  "inference_fps": 79.54,
+  "process_cpu_percent_one_core": 102.7,
+  "end_to_end_latency_ms": null,
+  "camera_fps": null,
+  "false_positives": null,
+  "thermal_soak": "not measured"
+}

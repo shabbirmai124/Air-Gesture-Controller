@@ -1,0 +1,18 @@
+{
+  "duration_seconds": 6.72,
+  "frames": 166,
+  "resolution": [
+    640,
+    480
+  ],
+  "active_frame_seconds": 5.56,
+  "average_fps": 29.67,
+  "capture_return_to_dispatch_mean_ms": 9.1,
+  "capture_return_to_dispatch_p95_ms": 11.1,
+  "process_cpu_percent_one_core": 78.6,
+  "rss_start_mib": 124.1,
+  "rss_peak_mib": 180.7,
+  "events": 0,
+  "false_positives": null,
+  "note": "Latency begins when camera read returns. Physical camera delay and thermal sensors are not measured."
+}

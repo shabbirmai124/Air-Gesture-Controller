@@ -1,7 +1,6 @@
 {
-  "name": "Air Gesture Controller",
-  "description": "Real-time browser hand-tracking and air gesture studio with live webcam recognition, interactive simulation pad, air canvas, slide deck, and media controls.",
-  "requestFramePermissions": [
-    "camera"
-  ]
+  "name": "AirGesture",
+  "description": "Privacy-first on-device hand gesture controller for Music, Slides, and an Air Game using CameraX and MediaPipe Hand Landmarker.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

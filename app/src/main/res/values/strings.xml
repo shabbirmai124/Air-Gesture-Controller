@@ -1,0 +1,36 @@
+<resources>
+    <string name="app_name">AirGesture</string>
+    <string name="brand_title">AirGesture Controller</string>
+    <string name="mode_music">Music</string>
+    <string name="mode_slides">Slides</string>
+    <string name="mode_game">Game</string>
+    <string name="status_sleeping">SLEEPING</string>
+    <string name="status_arming">ARMING</string>
+    <string name="status_active">ACTIVE</string>
+    <string name="privacy_badge">100% Local</string>
+    <string name="btn_calibrate">Calibrate</string>
+    <string name="btn_sandbox">Sandbox</string>
+    <string name="btn_mini_mode">Mini Mode</string>
+    <string name="active_zone_label">ACTIVE ZONE</string>
+    <string name="camera_front">Front Camera</string>
+    <string name="camera_rear">Rear Camera</string>
+    <string name="in_active_zone">In Active Zone</string>
+    <string name="outside_active_zone">Outside Zone</string>
+    <string name="no_hand_detected">No Hand</string>
+    <string name="state_machine_title">State Machine</string>
+    <string name="active_gestures_title">Active Mode Gestures</string>
+    <string name="clutch_safety_title">Clutch &amp; Safety</string>
+    <string name="toggle_active_zone">Active Zone Gate</string>
+    <string name="toggle_open_palm_clutch">Open-Palm Clutch</string>
+    <string name="toggle_remote_bridge">PC Companion Bridge</string>
+    <string name="btn_flip_camera">Flip Camera</string>
+    <string name="btn_pause_kill">Pause / Kill Switch</string>
+    <string name="btn_resume_engine">Resume Engine</string>
+    <string name="permission_title">Camera Access Required</string>
+    <string name="permission_desc">AirGesture processes camera frames 100% locally on your device to track hand landmarks in real time. No video is ever uploaded or recorded.</string>
+    <string name="permission_grant">Enable Camera</string>
+    <string name="permission_open_settings">Open Settings</string>
+    <string name="cd_camera_preview">Live mirrored camera feed with hand skeleton overlay</string>
+    <string name="cd_pinch_meter">Vertical pinch ratio meter gauge</string>
+    <string name="cd_close_dialog">Close dialog</string>
+</resources>

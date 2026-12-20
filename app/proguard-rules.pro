@@ -1,0 +1,3 @@
+-keep class com.google.mediapipe.** { *; }
+-keep class com.airgesture.controller.core.** { *; }
+-dontwarn org.slf4j.**

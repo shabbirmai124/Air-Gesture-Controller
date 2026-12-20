@@ -1,9 +1,13 @@
 package com.airgesture.controller.ui.components
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,22 +18,26 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.BackHand
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -42,8 +50,9 @@ import com.airgesture.controller.core.TelemetryState
 import com.airgesture.controller.ui.theme.HudPalette
 
 /**
- * Top Control Bar containing brand mark, segmented mode switcher, 3-color status pill,
- * live FPS/latency telemetry, 100% Local privacy badge, and Calibrate/Sandbox/Mini Mode buttons.
+ * Top Control Bar containing brand mark, segmented mode switcher (wide layout),
+ * animated 3-color status pill, live FPS/latency telemetry, 100% Local privacy badge,
+ * and Calibrate / Sandbox / Mini Mode / Preflight Help buttons.
  */
 @Composable
 fun TopControlBar(
@@ -55,6 +64,7 @@ fun TopControlBar(
     onOpenCalibration: () -> Unit,
     onOpenSandbox: () -> Unit,
     onEnterMiniMode: () -> Unit,
+    onOpenOnboarding: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -83,45 +93,94 @@ fun TopControlBar(
                 UtilityActionsRow(
                     onOpenCalibration = onOpenCalibration,
                     onOpenSandbox = onOpenSandbox,
-                    onEnterMiniMode = onEnterMiniMode
+                    onEnterMiniMode = onEnterMiniMode,
+                    onOpenOnboarding = onOpenOnboarding
                 )
             }
         } else {
-            Column(
+            // Compact portrait phone header — mode switching lives in bottom NavigationBar
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    BrandTitleBlock()
-                    StatusPill(status = engineStatus)
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(HudPalette.CyanSoft),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.BackHand,
+                            contentDescription = "AirGesture Controller",
+                            tint = HudPalette.Cyan,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Column {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "AirGesture",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = HudPalette.TextPrimary,
+                                maxLines = 1
+                            )
+                            StatusPill(status = engineStatus)
+                        }
+                        Text(
+                            text = "${telemetry.fps} FPS • ${telemetry.inferenceLatencyMs} ms • 100% Local",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = HudPalette.TextSecondary,
+                            maxLines = 1
+                        )
+                    }
                 }
 
-                ModeSegmentedControl(
-                    selectedMode = selectedMode,
-                    onSelectMode = onSelectMode,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    TelemetryChip(telemetry = telemetry)
-                    PrivacyBadge()
-                    UtilityActionsRow(
-                        onOpenCalibration = onOpenCalibration,
-                        onOpenSandbox = onOpenSandbox,
-                        onEnterMiniMode = onEnterMiniMode
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onOpenCalibration,
+                        modifier = Modifier.testTag("btn_calibrate")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Tune,
+                            contentDescription = "Calibrate pinch thresholds",
+                            tint = HudPalette.Cyan,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onEnterMiniMode,
+                        modifier = Modifier.testTag("btn_mini_mode")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PictureInPictureAlt,
+                            contentDescription = "Enter Mini Mode",
+                            tint = HudPalette.TextPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenOnboarding,
+                        modifier = Modifier.testTag("btn_onboarding_help")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.HelpOutline,
+                            contentDescription = "Preflight checklist and help",
+                            tint = HudPalette.TextSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }
@@ -184,6 +243,7 @@ private fun ModeSegmentedControl(
             AppMode.entries.forEach { mode ->
                 val isSelected = mode == selectedMode
                 val itemModifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .height(40.dp)
                     .clip(RoundedCornerShape(9.dp))
                     .background(if (isSelected) HudPalette.CyanSoft else Color.Transparent)
@@ -216,6 +276,18 @@ fun StatusPill(status: EngineStatus) {
         EngineStatus.ARMING -> HudPalette.AmberSoft to HudPalette.Amber
         EngineStatus.ACTIVE -> HudPalette.EmeraldSoft to HudPalette.Emerald
     }
+    val shouldPulse = status == EngineStatus.ACTIVE || status == EngineStatus.ARMING
+    val transition = rememberInfiniteTransition(label = "status_pulse")
+    val pulseAlpha by transition.animateFloat(
+        initialValue = if (shouldPulse) 0.45f else 1f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (status == EngineStatus.ARMING) 520 else 950),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "status_dot_alpha"
+    )
+
     Surface(
         color = bg,
         shape = RoundedCornerShape(999.dp),
@@ -223,13 +295,14 @@ fun StatusPill(status: EngineStatus) {
         modifier = Modifier.testTag("engine_status_pill")
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Box(
                 modifier = Modifier
                     .size(7.dp)
+                    .alpha(if (shouldPulse) pulseAlpha else 1f)
                     .clip(CircleShape)
                     .background(fg)
             )
@@ -309,9 +382,13 @@ private fun PrivacyBadge() {
 private fun UtilityActionsRow(
     onOpenCalibration: () -> Unit,
     onOpenSandbox: () -> Unit,
-    onEnterMiniMode: () -> Unit
+    onEnterMiniMode: () -> Unit,
+    onOpenOnboarding: () -> Unit
 ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         UtilityPillButton(
             icon = Icons.Outlined.Tune,
             label = "Calibrate",
@@ -330,6 +407,17 @@ private fun UtilityActionsRow(
             tag = "btn_mini_mode",
             onClick = onEnterMiniMode
         )
+        IconButton(
+            onClick = onOpenOnboarding,
+            modifier = Modifier.testTag("btn_onboarding_help")
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.HelpOutline,
+                contentDescription = "Preflight checklist and help",
+                tint = HudPalette.TextSecondary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
     }
 }
 
@@ -345,6 +433,7 @@ private fun UtilityPillButton(
         shape = RoundedCornerShape(10.dp),
         border = BorderStroke(1.dp, HudPalette.Border),
         modifier = Modifier
+            .minimumInteractiveComponentSize()
             .testTag(tag)
             .clickable(onClick = onClick)
     ) {

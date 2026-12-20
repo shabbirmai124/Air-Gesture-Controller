@@ -1,0 +1,2108 @@
+
+Conversation with Gemini
+Webcam Air-Gesture Controller: Use MediaPipe (Python or JavaScript) to track your hand landmarks and control music, slide decks, or a browser game just by pinching or waving in mid-air. expklai how cna i make it wiht rpogessioal dtailsa dn guidence not the cod eplase and amke sure evrythging [erefctlya dn amek sure everyhtign detasila dn wjiht file mape plase no code palse 
+
+Building a reliable webcam air-gesture controller comes down to separating computer vision from gesture logic and system control. If you trigger a keypress the moment two fingertips look close on a single frame, webcam noise, hand distance changes, and accidental movements will make it unusable. Instead, design it as a clean five-stage pipeline: Camera Capture → Landmark Extraction → Signal Smoothing → Gesture State Machine → Action Dispatch.
+
+1. Choosing Your Stack: Python vs. JavaScript
+Both stacks use Google’s modern MediaPipe Tasks framework (under the google-ai-edge organization), which replaces the legacy MediaPipe Hands packages. The right choice depends on what you want to control.
+
+Factor	Python (Desktop Controller)	JavaScript (Browser Controller)
+MediaPipe package	MediaPipe Tasks Python library (paired with OpenCV for webcam capture)	MediaPipe Tasks Vision npm package (runs on-device via WebAssembly)
+Hardware acceleration	Runs locally on CPU (with optional platform delegates)	GPU via WebGPU/WebGL when available, falling back to CPU (XNNPACK)
+What it controls directly	Desktop music apps, PowerPoint/Keynote, PDF viewers, OS volume, and browser windows	Only content inside the browser tab (web slide decks, HTML5 audio/video, browser games)
+Controlling external OS apps	Direct via OS automation libraries and system media layers	Requires a separate local bridge (such as a local desktop server over WebSockets)
+Model bundle	Downloadable float16 hand landmarker bundle, roughly 7.5 MB	Same roughly 7.5 MB float16 model bundle, cached by the browser after first load
+Key setup catch	macOS requires Accessibility permission for simulated keys; Linux Wayland restricts traditional X11 injection	Static hosts must serve the model file extension and allow cross-origin headers if hosted separately
+If you only want static hand signs—closed fist, open palm, pointing up, thumbs up, thumbs down, victory, or “I love you”—MediaPipe also offers the Gesture Recognizer task (an roughly 8.0 MB float16 bundle) that outputs those seven built-in labels alongside the same 21 hand landmarks. For pinching, continuous volume sliders, and directional waves, the Hand Landmarker task gives you leaner, custom geometric control.   
+GitHub
++ 1
+
+2. Understanding the 21-Point Hand Model
+Every detected hand gives you 21 3D keypoints numbered 0 through 20, plus a handedness prediction (“Left” or “Right”). Notice how the diagram below anchors the skeleton at the Wrist (0), branches across the knuckles (MCP joints), and climbs to each fingertip (TIP joints)—with landmarks 17–20 labeled Little_MCP through Little_TIP (commonly called the pinky finger).   
+MediaPipe - Read the Docs
++ 1
+
+MediaPipe 21 numbered hand landmarks, AI generated
+MediaPipe 21 numbered hand landmarks. Source: ResearchGate
+Two outputs matter for gesture math:
+
+Normalized image coordinates: Horizontal and vertical positions range from 0.0 to 1.0 relative to the camera frame width and height, while depth is measured relative to the Wrist (0) origin (smaller values sit closer to the lens). Use these for drawing overlays and tracking left/right swipe motion across the screen.
+
+World coordinates: Real-world 3D positions in meters with the origin at the hand’s approximate geometric center. Combined with palm-size ratios (such as dividing the distance between Thumb_TIP 4 and Index_TIP 8 by the distance from Wrist 0 to Middle_MCP 9), your pinch gesture stays accurate whether your hand is close to the webcam or across the desk.
+
+
+MediaPipe - Read the Docs
++ 1
+3. Professional File Map (Project Directory Structure)
+Keeping vision, signal math, gesture rules, and OS actions in separate files makes debugging dramatically easier and lets you swap from music control to game control without touching your camera loop.
+
+Option A: Python Desktop Controller
+
+Directory tree
+
+Tree
+
+Code
+
+air-gesture-controller/
+
+Copy path
+
+README.md
+Setup steps, OS permissions, calibration tips, and safety stop shortcut
+
+Copy path
+
+requirements.txt
+Locked list of vision, math, config, and OS-control dependencies
+
+Copy path
+
+pyproject.toml
+Packaging metadata, linter settings, and test runner config
+
+Copy path
+
+.env.example
+Optional local overrides (camera index, log level, active profile)
+
+Copy path
+
+models/
+
+Copy path
+
+hand_landmarker.task
+Local float16 MediaPipe hand model bundle (excluded from Git if fetched on setup)
+
+Copy path
+
+config/
+
+Copy path
+
+app_settings.yaml
+Camera resolution, target FPS, confidence gates, and active profile name
+
+Copy path
+
+smoothing.yaml
+One Euro Filter tuning parameters per landmark group and axis
+
+Copy path
+
+profiles/
+
+Copy path
+
+music.yaml
+Gesture-to-media mappings, volume sensitivity, and cooldown durations
+
+Copy path
+
+slides.yaml
+Next/previous swipe thresholds, pointer toggle, and blackout gesture
+
+Copy path
+
+browser_game.yaml
+Low-latency hold/tap bindings and rapid-repeat settings
+
+Copy path
+
+src/
+
+Copy path
+
+gesture_ctrl/
+
+Copy path
+
+main.py
+Application entry point, lifecycle startup, graceful shutdown, and error boundary
+
+Copy path
+
+config_loader.py
+Loads and validates YAML profiles and falls back to safe defaults
+
+Copy path
+
+core/
+2 items
+
+Copy path
+
+capture/
+1 item
+
+Copy path
+
+vision/
+2 items
+
+Copy path
+
+processing/
+3 items
+
+Copy path
+
+gestures/
+5 items
+
+Copy path
+
+actions/
+7 items
+
+Copy path
+
+ui/
+2 items
+
+Copy path
+
+utils/
+1 item
+
+Copy path
+
+tests/
+
+Copy path
+
+fixtures/
+Recorded landmark JSON/CSV sequences (clean pinch, false wave, jittery hold)
+
+Copy path
+
+test_features.py
+Verifies scale-invariant pinch math across simulated hand distances
+
+Copy path
+
+test_state_machine.py
+Confirms hysteresis, debounce, cooldown, and tracking-loss reset behavior
+
+Copy path
+
+test_dynamic_waves.py
+Replays wave trajectories and verifies hand-retraction does not double-fire
+
+Copy path
+
+scripts/
+
+Copy path
+
+download_model.py
+One-time model fetcher with integrity check and offline mirror option
+
+Copy path
+
+record_dataset.py
+Captures anonymous landmark coordinates (no raw video) to tune thresholds
+
+Copy path
+Option B: JavaScript Browser Controller (Compact Mirror Structure)
+
+Directory tree
+
+Tree
+
+Code
+
+web-air-gesture/
+
+Copy path
+
+index.html
+Host page with webcam preview, overlay canvas, permission prompt, and UI controls
+
+Copy path
+
+package.json
+MediaPipe Tasks Vision package, bundler/dev server, and test scripts
+
+Copy path
+
+public/
+
+Copy path
+
+models/
+
+Copy path
+
+hand_landmarker.task
+Self-hosted float16 model (served same-origin to avoid CORS errors)
+
+Copy path
+
+src/
+
+Copy path
+
+app.js
+Coordinates camera startup, worker messaging, profile switching, and HUD state
+
+Copy path
+
+workers/
+
+Copy path
+
+vision_worker.js
+Off-main-thread inference worker consuming transferable frames
+
+Copy path
+
+processing/
+
+Copy path
+
+one_euro_filter.js
+Speed-adaptive smoothing filter for landmark axes and pinch ratio
+
+Copy path
+
+feature_extractor.js
+Aspect-corrected pinch ratios, finger states, and wave velocity buffer
+
+Copy path
+
+gesture_engine.js
+Hysteresis state machine, clutch gate, and event emitter
+
+Copy path
+
+targets/
+
+Copy path
+
+media_target.js
+Controls in-page HTML5 audio/video elements and Web Audio gain
+
+Copy path
+
+slides_target.js
+Connects swipe gestures to web slide decks or keyboard navigation events
+
+Copy path
+
+game_target.js
+Translates hand coordinates and pinches into smooth game input state
+
+Copy path
+
+ws_bridge_target.js
+Optional WebSocket client forwarding events to a local OS controller
+
+Copy path
+
+ui/
+
+Copy path
+
+hud_canvas.js
+Draws mirrored skeleton, pinch indicator ring, and control-zone reticle
+
+Copy path
+
+calibration_panel.js
+In-browser sliders for sensitivity, dead zone, and left/right hand mode
+
+Copy path
+
+styles/
+
+Copy path
+
+main.css
+Responsive layout, loading indicator, and high-contrast status badges
+
+Copy path
+
+tests/
+
+Copy path
+
+gesture_engine.test.js
+Replay tests validating pinch thresholds, cooldowns, and wave suppression
+
+Copy path
+4. Step-by-Step Build Blueprint
+1
+Lock Scope and Download the Model Locally
+Prerequisite: decide desktop vs. browser target before installing dependencies
+Choose Python if you need hands-free control over Spotify, Apple Music, PowerPoint, or system volume; choose JavaScript if you want zero-install browser games or web presentations. Fetch the quantized float16 hand landmarker bundle (roughly 7.5 MB) and store it inside your local models folder rather than relying on live remote downloads at every launch. For web builds, serve the model from the same origin as your app and verify your host recognizes the task file extension—missing extensions or absent cross-origin headers are the most common deployment failures. Show a clear loading state while the model initializes before enabling gestures.
+
+2
+Build the Camera Pipeline and Enforce Monotonic Timestamps
+Critical: frames must be mirrored and strictly ordered in time
+In Python with OpenCV, capture frames at a balanced resolution (such as 640×480 or 1280×720) to keep CPU usage predictable, mirror-flip horizontally so your physical right hand moves toward the right side of the preview, and convert from BGR to RGB before passing frames to MediaPipe (while keeping the original BGR frame for drawing your preview). Choose between two streaming modes: VIDEO mode processes every frame synchronously with strictly increasing millisecond timestamps and keeps the loop simple and deterministic; LIVE_STREAM mode runs asynchronously via a callback and drops incoming frames when busy for lower latency, though Python users should guard against occasional duplicate callback timestamps after frame drops. In JavaScript, request the webcam through the browser media stream API, drive inference via video-frame callbacks so every decoded camera frame is processed once, and offload inference into a dedicated Web Worker using offscreen canvases or transferable bitmaps so animations and browser games stay fluid.
+
+3
+Configure Confidence Gates and Single-Hand Ownership
+Initialize the hand landmarker with three confidence thresholds (all defaulting to 0.5): hand detection confidence (finding a new hand), hand presence confidence (confirming a hand remains in the crop), and tracking confidence (keeping the existing lock without re-running detection). For single-user desk control, cap maximum tracked hands to 1 unless you intentionally want two-hand gestures (such as dual-hand zoom). If someone walks behind you, run a hand selector rule: lock onto the hand inside a defined virtual active zone (a centered rectangle covering roughly 50–70% of the frame) or the hand with the largest palm span, so background people never hijack your slides or volume.
+
+4
+Stabilize Jitter Without Adding Lag
+Raw landmark positions flicker slightly even when you hold your hand perfectly still. Rather than a heavy moving average (which makes waves feel sluggish), apply a One Euro Filter—a speed-adaptive low-pass filter introduced by Casiez, Roussel, and Vogel in 2012. Tune its three parameters independently: lower the minimum cutoff frequency to suppress micro-jitter when your hand is still, raise beta to cut latency when your hand moves rapidly during a wave, and leave the derivative cutoff near its 1.0 Hz default unless testing shows noisy velocity estimates. Also account for tracking dropouts: if no hand is detected for more than a few consecutive frames, clear the filter memory and reset motion velocity buffers so the hand re-entering the camera does not produce a giant fake swipe jump.
+
+5
+Design Scale-Invariant Features and the Gesture State Machine
+Translate smoothed landmarks into body-relative geometric features, never raw pixel distances. Correct horizontal and vertical coordinates for the camera’s aspect ratio first (otherwise a circle in front of a 16:9 lens looks stretched horizontally). Measure palm scale as the distance between Wrist (0) and Middle_MCP (9), then divide every pinch distance by that value so pinching triggers identically at arm’s length or close up. For finger extension, compare each fingertip’s distance from the wrist against its middle joint (PIP for index through little finger, MCP for the thumb). For waves and swipes, keep a short rolling buffer (roughly 200–400 ms) of smoothed wrist or palm-center horizontal velocity, and require horizontal travel to clearly dominate vertical travel so lowering your arm does not fire a “Next” command. Wrap every gesture inside a four-state machine: Idle → Armed (pose held for a brief confirmation window, e.g., 120–200 ms) → Triggered / Active (fires once for discrete events, or streams continuously while held) → Cooldown (e.g., 500–800 ms lock after a swipe or toggle). Apply hysteresis—use a tighter threshold to engage a pinch and a slightly looser threshold to release it—so hovering right on the boundary never machine-guns play/pause toggles.
+
+6
+Route Actions Safely Across Platforms and Targets
+Scope constraint: macOS and Linux Wayland enforce strict input-injection rules
+Connect your state machine to decoupled target adapters through an internal event dispatcher. Keep these platform behaviors in mind before shipping: PyAutoGUI sends keyboard shortcuts and media keys strictly to the currently focused window—great for slide decks or browser games, unreliable for background music players. On macOS, both PyAutoGUI and pynput require explicit Accessibility permission for your terminal or packaged app; for Spotify or Apple Music, macOS can control playback and volume directly and keylessly via AppleScript (osascript). On Windows, Pycaw accesses Windows Core Audio directly (0–100% mixer scale or dB range, supporting Python 3.10–3.14 on Windows only) for silky continuous volume control without spamming volume-up keys. On Linux, playerctl controls any MPRIS-compatible media player cleanly, while modern Wayland sessions block legacy X11 keystroke tools—requiring a raw input approach like evdev (with proper user group permissions rather than running everything as root) or compositor-native shortcuts. For browser games, map continuous hand axes directly to game state inside your render loop instead of simulating noisy keyboard presses. Always throttle continuous updates (such as volume adjustments) so you only emit changes when values move past a small deadband.
+
+7
+Add a Diagnostic HUD, Clutch Safety Gate, and Calibration Routine
+Never ship an invisible controller while developing. Render a lightweight overlay showing the skeleton, active control-zone rectangle, current state-machine phase, live pinch ratio with both engage and release lines marked, active profile name, and FPS. Include a clutch mechanism—either a physical toggle hotkey, an intentional wake pose (like holding an open palm for 1 second), or auto-disengaging when your hand drops out of the active zone—so typing, scratching your nose, or talking with your hands never triggers shortcuts. Finish with a 5-second calibration routine: capture your comfortable resting palm size, open-hand span, and natural pinch ratio, then write those baselines into your active profile instead of hardcoding magic numbers.
+
+5. Gesture-to-Action Mapping Blueprint
+Avoid overloading one hand with too many similar poses. Stick to 3–5 unmistakable gestures per profile, pairing discrete edge-triggers with smooth continuous controls:
+
+Target Use Case	Gesture	Primary Landmarks	Input Type	Mapped Action	Guardrail / Anti-Jitter Rule
+Music	Thumb–index pinch tap	Thumb_TIP (4) ↔ Index_TIP (8) vs. palm (Wrist 0 to Middle_MCP 9)	Discrete edge trigger	Play / Pause	Dual hysteresis thresholds + 600 ms cooldown after release
+Music	Pinch-and-hold vertical slide	Thumb_TIP (4), Index_TIP (8) midpoint vertical position	Continuous axis	System volume mixer	Freeze track-skip waves while pinched; clamp top/bottom dead zones
+Music	Right / left open-palm wave	Wrist (0) & Middle_MCP (9) horizontal velocity	Dynamic swipe	Next / Previous track	Suppress opposite-direction bounce for 700 ms (retraction filter)
+Music	Closed fist held steady	All fingertips (8, 12, 16, 20) curled inside palm	Sustained hold (800 ms)	Mute / Unmute	Require arming hold timer so casual hand closing never mutes audio
+Slide Decks	Fast right / left swipe	Wrist (0) velocity over rolling 250–350 ms window	Dynamic swipe	Next / Previous slide	Enforce horizontal travel much greater than vertical travel; 800 ms cooldown
+Slide Decks	Single index point	Index_TIP (8) extended; Middle, Ring, Little curled	Continuous pointer	On-screen laser pointer	Apply heavier One Euro smoothing (lower cutoff) for steady aiming
+Slide Decks	Open palm held steady	All five fingertips (4, 8, 12, 16, 20) extended	Sustained hold (1 s)	Toggle gesture pause / clutch	Visual amber/green border shows when slide control is armed
+Browser Game	Horizontal hand position	Middle_MCP (9) mapped to control box	Continuous axis	Move / steer left–right	Normalize to active box edges with a small center dead zone for neutral
+Browser Game	Quick pinch / open	Thumb_TIP (4) ↔ Index_TIP (8)	Instant edge trigger	Jump / fire / grab	Skip long cooldowns; favor LIVE_STREAM or Web Worker low-latency mode
+Browser Game	Two-finger upward flick	Index_TIP (8) & Middle_TIP (12) upward velocity	Dynamic gesture	Boost / secondary action	Require vertical speed burst above baseline tracking drift
+6. Real-World Pitfalls and Engineering Polish
+Retraction false positives: After you wave right to advance a slide, pulling your hand back left to center looks exactly like a left swipe to a naive detector. Solve this by combining a post-swipe lockout window (roughly 700–900 ms) with a directional reset check (requiring the hand to slow down or pause near center before accepting a reverse swipe).
+
+Mirroring and handedness confusion: In a mirrored webcam preview, your physical right hand moves right, which flips what some users expect from MediaPipe’s “Left” / “Right” handedness labels. Decide early whether handedness is measured before or after flipping the image, and never mix the two conventions across modules.
+
+Auto-exposure and motion blur: In dim rooms, webcams drop shutter speed and create smeared fingers during fast waves, causing landmark confidence to collapse. Keep front-facing ambient lighting on your hands, lock the camera’s exposure/frame rate when your OS driver permits, and drop tracking cleanly rather than trusting smeared coordinates.
+
+“Gorilla arm” fatigue: Holding your arm straight up at face height tires your shoulder in under two minutes. Position the virtual active box in the lower-center portion of the webcam view so you can rest your elbow on your desk or armrest while gesturing effortlessly.
+
+Testing without waving endlessly: Record short anonymous landmark coordinate logs (never raw webcam video) for real pinches, waves, talking-with-hands moments, and dim-room noise. Replaying those CSV/JSON sequences through your unit tests lets you refine thresholds deterministically in seconds.
+
+Privacy and offline reliability: Because MediaPipe Tasks processes video frames locally on-device—both in Python and in WebAssembly inside the browser—no camera video ever needs to leave the computer. Surface a clear privacy notice and one-key emergency kill switch in your interface.   
+Web AI Showcase
+
+detaisl full professioan accur y p[elase and everythgin what need whats not need everythgin e[asle
+
+You stopped this response
+detaisl full professioan accur y p[elase and everythgin what need whats not need everythgin e[asle
+
+Building a production-grade webcam air-gesture controller requires separating essential engineering components from common bloat that adds latency, cost, or fragility without improving accuracy. Below is the complete technical specification—with zero code—covering what you need, what you should leave out, exact runtime and math tolerances, platform rules, and acceptance criteria.
+
+1. Master Scope Audit: What Is Needed vs. What Is NOT Needed
+Layer	Strictly Needed	Optional (Add Only After Core Works)	NOT Needed (Avoid / Common Traps)
+Camera Hardware	Any standard 720p (or 480p minimum) USB or built-in webcam running at 30 FPS	60 FPS webcam for ultra-snappy browser game steering	4K webcams (downscaled internally anyway, wasting USB bandwidth and CPU), depth cameras (RealSense/Kinect), IR trackers, or green screens
+Compute Hardware	Modern desktop/laptop CPU (x86-64 or ARM64)	Integrated GPU for browser WebGL/WebGPU acceleration	Dedicated NVIDIA/CUDA GPU, cloud GPU servers, or high-RAM workstations
+MediaPipe SDK	Modern MediaPipe Tasks (HandLandmarker) with local float16 .task bundle (~8 MB)	MediaPipe Gesture Recognizer task (only if you want its 7 built-in static signs)	Legacy solutions.hands API—it is deprecated and removed in current MediaPipe releases
+Machine Learning	Pretrained on-device MediaPipe model only	Custom lightweight classifier only if adding complex sign-language alphabets	Training your own CNN/YOLO model, installing PyTorch or TensorFlow, collecting thousands of training photos, or calling cloud vision APIs
+Signal Processing	Aspect-ratio correction, palm-size normalization, and a One Euro Filter per tracked axis	Median spike filter (3-frame window) for noisy low-light cameras	Heavy Kalman filters (overkill for 21-point hand smoothing), raw frame-by-frame thresholds, or long moving-average windows (causes sluggish lag)
+Gesture Logic	Deterministic 4-state machine (Idle → Armed → Triggered → Cooldown), dual hysteresis thresholds, and a clutch/active zone	Per-user 5-second calibration profile saved to disk	Complex neural sequence models (LSTM/Transformers) for simple pinches and waves
+Desktop / App Control	OS-native audio/media adapters (Core Audio on Windows, AppleScript on macOS, MPRIS on Linux) plus focus-aware key injection for slides	Local WebSocket bridge (only if tracking in the browser while controlling desktop apps)	Polling external apps continuously, running the entire controller with admin/root privileges, or simulating rapid repeated volume keystrokes
+Connectivity & Storage	100% offline local execution after downloading the model bundle once	Local YAML/JSON profile files and anonymized coordinate logs for QA testing	Databases, user accounts, telemetry servers, or saving raw webcam video recordings
+2. Exact Hardware, Runtime, and Environment Specifications
+Camera and Physical Setup
+Capture Resolution: Lock capture to 640×480 (lowest CPU load, ideal for older laptops) or 1280×720 (crisper finger separation when sitting further back). Capturing above 720p degrades frame rate without meaningfully improving landmark accuracy because the vision pipeline downscales input frames before inference.
+
+Frame Rate: Minimum 25–30 FPS for music and slide control; 60 FPS recommended for continuous browser game steering.
+
+Lighting and Exposure: Consistent front-facing ambient light is far more valuable than an expensive camera. Avoid bright windows or lamps directly behind your hand (backlighting silences finger contrast and spikes landmark jitter). If your OS camera driver allows it, disable aggressive auto-exposure so fast waves do not smear into motion blur.
+
+Ergonomic Framing: Mount the webcam at eye or monitor level and place your software's active control box in the lower-center 55–65% of the frame. This lets you rest your elbow on a desk or chair armrest instead of holding your arm aloft ("gorilla arm" fatigue).
+
+Compute Performance Baseline
+MediaPipe's full float16 Hand Landmarker runs on a mobile-class processor (Pixel 6 benchmark) in roughly 17.1 ms on CPU and 12.3 ms on GPU. On modern laptop or desktop processors, single-hand inference typically completes comfortably inside a 30 FPS (33.3 ms per frame) budget without dedicated graphics hardware.
+
+
+Google for Developers
+Software Stack Requirements
+Python Desktop Stack:
+
+Runtime: Current MediaPipe releases (v1.5.0, Apache-2.0 license) provide prebuilt packages for Python 3.9 through 3.14 across Windows (x86-64 and ARM64), Linux (glibc 2.28+, x86-64 and ARM64), and macOS 11.0+ (Apple Silicon ARM64). (Important catch: older Intel-based Macs are not covered by the latest prebuilt release wheels—use an earlier compatible release or the browser stack instead.)   
+PyPI
+
+Core Dependencies Needed: MediaPipe Tasks library, OpenCV (camera acquisition, mirror flip, color conversion, diagnostic HUD), a lightweight config parser (YAML/JSON), and your OS-specific media/input adapter.
+
+Not Needed in Python: Deep learning frameworks, web servers (unless building a browser-to-desktop bridge), or GUI suites like Qt/Electron for a background controller.
+
+JavaScript Browser Stack:
+
+Runtime: MediaPipe Tasks Vision package running on-device via WebAssembly, paired with standard Baseline browser APIs: camera media capture, video-frame callbacks, Web Workers (off-main-thread inference so games and UI never stutter), Canvas, and transferable ImageBitmap objects.   
+Web AI Showcase
+
+Hardware Delegate: Request the GPU delegate (uses WebGL/WebGPU when an adapter is available and automatically falls back to CPU via XNNPACK when unavailable).   
+Web AI Showcase
+
+Hosting & Security Rules: Webcams only initialize on HTTPS or localhost. Self-host the .task bundle and WebAssembly files on the same origin (avoiding third-party CDN outages and cross-origin header failures), and configure your static server to serve .task and .wasm files cleanly.
+
+3. Exact MediaPipe Configuration Specification
+Running Modes (Pick One—Never Use Image Mode for Video)
+Image Mode (IMAGE) — NOT Needed: Stateless per frame; forces full palm detection on every single frame. Too slow and unstable for live control.   
+Google for Developers
+
+Video Mode (VIDEO) — Best for Deterministic Python & Replay Testing: Processes every decoded frame synchronously in strict order using monotonically increasing millisecond timestamps, reusing temporal tracking between frames with zero frame drops. Derive timestamps from an internal monotonic clock rather than camera driver metadata so hardware quirks never break ordering.   
+Google for Developers
++ 1
+
+Live Stream Mode (LIVE_STREAM) — Best for Lowest-Latency Live Control: Asynchronous pipeline that delivers results to a callback and automatically drops incoming camera frames whenever inference is busy, ensuring the controller always reacts to your latest hand position rather than lagging behind a backlog. Guard against duplicate millisecond timestamps after dropped frames.   
+Google for Developers
+
+Confidence Gates and Hand Limits
+Every HandLandmarker instance exposes four core behavioral knobs:
+
+Parameter	Default	Recommended Production Range	Operational Effect
+Maximum Hands (num_hands)	1 (Python) / 2 (Web demos)	1 (unless two-hand zoom/rotate is explicitly designed)	Cutting from 2 to 1 nearly halves worst-case compute and prevents background hands from stealing control.
+Hand Detection Confidence	0.50	0.60 – 0.70	Controls initial palm discovery. Higher values ignore wall posters, curtains, and faces mistaken for palms.
+Hand Presence Confidence	0.50	0.55 – 0.65	Verifies a real hand remains inside the cropped tracking region before outputting landmarks.
+Tracking Confidence	0.50	0.50 – 0.60	Decides whether to keep fast landmark tracking or fall back to full-frame palm re-detection. Raising it increases robustness at a slight latency cost.
+Coordinate Systems (Know Which One to Use)
+Normalized Image Landmarks: Horizontal (x) and vertical (y) values span 0.0 to 1.0 across frame width and height; depth (z) measures relative distance from the Wrist (0) origin on roughly the same scale as x (smaller values lie closer to the camera). Use these for HUD overlays, active-zone containment, screen steering, and horizontal/vertical swipe velocity.   
+MediaPipe - Read the Docs
+
+World Landmarks: Real-world 3D coordinates in meters, centered at the hand's approximate geometric center. Useful for camera-angle-independent 3D finger curl angles and true physical pinch measurement, though slightly noisier in depth (z) than 2D image coordinates.   
+MediaPipe - Read the Docs
+
+Handedness Output: Returns "Left" or "Right" with a probability score of at least 0.5. Because mirroring the camera frame flips visual left and right, lock your mirroring convention once at capture time (always flip before inference in desktop webcam apps) and calibrate handedness rules against that single convention.   
+MediaPipe - Read the Docs
++ 1
+
+4. Precision Math, Filtering, and State-Machine Standards
+Mandatory Preprocessing Rules
+Color Space: OpenCV captures frames in BGR, whereas MediaPipe expects RGB. Convert strictly for inference and draw visual overlays on the original BGR frame so preview colors stay accurate.   
+Medium - Medium
++ 1
+
+Aspect-Ratio Correction: In normalized coordinates on a 16:9 camera, a 0.10 horizontal shift is 1.78 times longer in physical pixels than a 0.10 vertical shift. Always multiply horizontal coordinates by (width / height) before computing any Euclidean distance or angle.
+
+Scale Invariance: Never check whether two fingertips are "less than 30 pixels apart." Compute the palm reference span—the aspect-corrected distance between Wrist (0) and Middle_MCP (9)—and express every pinch or spread measurement as a dimensionless ratio divided by that span. A pinch ratio remains stable whether you sit 45 cm or 110 cm from the screen.
+
+Signal Smoothing (One Euro Filter Tuning Targets)
+Apply independent One Euro Filter instances to smoothed landmark coordinates (and/or derived control axes like pinch ratio and pointer position):
+
+Minimum Cutoff (min_cutoff): Controls jitter suppression when your hand is still. Start at 1.0 Hz for general gestures; lower to 0.4–0.7 Hz for laser pointers or smooth volume sliders; raise to 1.5–2.0 Hz for twitch browser games.
+
+Speed Coefficient (beta): Controls lag reduction during fast movement. Start at 0.01–0.05 (for normalized 0–1 coordinates) and increase if fast waves feel sluggish or trail behind your real hand.
+
+Derivative Cutoff (d_cutoff): Smooths internal velocity estimation; keep fixed at 1.0 Hz unless testing reveals erratic speed spikes.
+
+Mandatory Dropout Reset: Whenever hand tracking drops for more than 3 to 5 consecutive frames (roughly 100–160 ms), flush all filter states, clear the velocity ring buffer, and force the state machine back to Idle. Otherwise, when your hand re-enters the frame at a new position, the filter calculates an enormous false velocity spike and triggers an accidental swipe.
+
+Gesture Detection Thresholds and Timing Budgets
+Mechanism	Recommended Starting Values	Purpose / Failure Prevented
+End-to-End Latency Budget	Under 65 ms (desktop media/slides) / Under 45 ms (browser games)	Keeps visual feedback and audio/game response feeling physically connected to your fingers.
+Pinch Hysteresis (Dual Threshold)	Engage at or below 0.28 of palm span; Release at or above 0.38 of palm span	Eliminates rapid on/off "chattering" when your fingers hover near the boundary.
+Discrete Arming Hold (Debounce)	120–180 ms (Play/Pause); 700–900 ms (Mute/Clutch); 0–40 ms (Game jump/fire)	Filters out single-frame tracking glitches and natural finger motion while resting or talking.
+Global Gesture Cooldown	500–700 ms after discrete toggles; 700–900 ms after track/slide swipes	Prevents accidental double-skips on a single physical motion.
+Wave Velocity Window & Dominance	Sliding 250–350 ms window; horizontal displacement at least 2.0× vertical displacement; peak speed above 1.2–1.8 palm-spans/sec	Ensures lowering your hand or gesturing casually never fires a Next/Previous command.
+Retraction Filter (Post-Swipe Lockout)	Suppress opposite-direction swipes for 750–900 ms or until hand velocity drops near zero	Solves the #1 usability bug: pulling your hand back to center after a right-wave triggering a left-wave.
+Continuous Axis Deadband & Rate Limit	Ignore delta changes under 2–3% of total range; cap OS volume updates to 15–20 Hz	Stops volume mixers from trembling constantly and prevents flooding OS audio APIs.
+The Clutch Gate (Preventing "Midas Touch")
+A controller that listens 100% of the time fails in real life the moment you reach for a mug, scratch your face, or talk with your hands. Implement two layers of protection:
+
+Spatial Gate (Active Box): Ignore all gestures unless the palm center (Middle_MCP 9) sits completely inside the configured lower-center bounding box.
+
+Intentional Clutch: Require either a dedicated keyboard toggle, a held wake pose (such as an open palm held steady for 1 second), or automatic sleep after 10–15 seconds of inactivity. Display an unmistakable visual state badge (e.g., gray = sleeping, amber = arming, green = armed/active).
+
+5. Platform Control, Security, and Permission Matrix
+What works cleanly on one operating system silently breaks on another. Design your action dispatcher strictly around these platform realities:
+
+Platform	Best Media / Volume Mechanism	Best Slide / Game Input Mechanism	Mandatory OS Permissions & Setup	What Does NOT Work (Avoid)
+Windows	Direct Core Audio mixer API (e.g., Pycaw) for continuous 0–100% volume + system media transport commands	Focused-window keyboard injection (arrow keys, spacebar, hotkeys)	Standard user session (no admin required); Windows Camera privacy toggle enabled	Relying on keyboard shortcuts to control a minimized/unfocused music player
+macOS	Native AppleScript (osascript) direct commands to Music/Spotify and system output volume	Quartz / system keyboard event injection for Keynote, PowerPoint, and browsers	Camera permission and explicit Accessibility permission in System Settings for the terminal/packaged app	Running keyboard automation without Accessibility approval (macOS silently drops all injected keys with no crash)
+Linux (X11)	MPRIS D-Bus interface via playerctl (controls Spotify, VLC, Chrome media cleanly in background)	Standard X11 input injection	Standard user access to /dev/video* camera device	Hardcoding player-specific window titles instead of using MPRIS
+Linux (Wayland)	MPRIS D-Bus interface via playerctl (works cleanly on Wayland)	Virtual input devices (uinput / evdev) or compositor-native portal shortcuts	Add user to the input group with proper udev rules—never run the entire app as root	Legacy X11 keystroke tools (PyAutoGUI/xdotool), which Wayland intentionally blocks for security
+Web Browser	In-page HTML5 audio/video elements and Web Audio gain nodes	Direct in-memory game state / web deck APIs (zero fake keypresses needed)	Explicit browser webcam permission over HTTPS or localhost	Controlling external desktop apps (Spotify, PowerPoint, OS volume) directly from a browser tab without running a separate local companion server
+6. Calibration, Privacy, and Production Acceptance Checklist
+5-Second User Calibration Protocol (Replaces Hardcoded Guesswork)
+Run this once per user or desk setup and persist the results to your profile config:
+
+Resting Posture Check: User sits naturally with elbow supported and holds hand inside the lower-center active zone for 1 second → records comfortable resting palm span and confirms framing.
+
+Open-Hand Baseline: User holds hand relaxed and open for 1 second → records open thumb–index ratio (typically 0.75–1.10 of palm span).
+
+Closed-Pinch Baseline: User pinches thumb and index lightly for 1 second → sets engage threshold slightly above the measured pinch ratio and release threshold ~35% higher.
+
+Directional Wave Check: User performs one relaxed right swipe and one left swipe → verifies velocity comfortably clears the wave threshold and retraction lockout absorbs the return motion.
+
+Privacy and Safety Standards
+Zero Cloud Exposure: MediaPipe Tasks processes all video frames locally on-device and does not transmit input data to external servers. Make this explicit to users.   
+PyPI
+
+No Raw Video Retention: Never write webcam frames to disk during normal use or testing. For QA debugging, record only anonymized timestamped landmark coordinates (21 numerical points per frame).
+
+Visible Active Indicator & Kill Switch: Always keep a clear on-screen or tray indicator showing when camera tracking is active, paired with a single universal emergency pause hotkey (plus automatic release of any "held" game keys on shutdown or crash so a stuck key never hijacks the OS).
+
+Quantitative Acceptance Criteria (Definition of "Done")
+Your controller is ready for daily use only when it passes all six benchmarks:
+
+False-Positive Resistance: Zero unintended triggers during a 5-minute stress test of typing, drinking water, adjusting glasses, and talking expressively on camera.
+
+Distance Invariance: At least 95% pinch recognition accuracy tested at three distances (~45 cm near, ~75 cm normal desk, ~110 cm leaned back) without re-tuning.
+
+Retraction Immunity: 20 consecutive right/left waves produce exactly 20 slide/track changes with zero reverse-bounce double-triggers.
+
+Sustained Thermal Performance: Holds at least 25 FPS continuously for 20 minutes on a standard laptop without creeping latency or memory leaks.
+
+Multi-Person Immunity: A second person walking across the background behind the user causes zero stolen gestures or erratic cursor jumps.
+
+Fault Recovery: Unplugging or temporarily covering the webcam pauses tracking cleanly, resets all filters and held keys, and resumes automatically within 1–2 seconds once restored.
+
+yes eceryhtign detaisle pelse evrythgin to need and amaek this project successfull pelase everythign epale
+
+Turning a webcam air-gesture prototype into a dependable daily tool comes down to five things most hobby builds skip: phased delivery with strict exit gates, clean internal data contracts, deterministic offline testing, frictionless user onboarding, and disciplined packaging. Below is the complete, zero-code production playbook covering everything required to finish and ship the project successfully.
+
+1. End-to-End Engineering Roadmap
+Trying to build tracking, smoothing, OS audio hooks, and a polished UI all at once is the fastest way to get stuck debugging five layers simultaneously. Follow a strict five-phase schedule where you do not advance until the current phase passes its exit gate.
+
+Foundation, Camera Loop, and Diagnostic HUD
+Phase 1 - Days 1 to 2
+Stand up your directory layout, download the local hand-landmarker model bundle, lock webcam capture to 640×480 or 1280×720 with horizontal mirroring, and render the 21 landmarks plus a live FPS readout on screen.
+Exit gate: Sustained 25+ FPS with stable skeleton overlay, verified monotonic timestamps, clean startup/shutdown, and zero OS actions wired yet.
+
+Geometry Normalization, Filtering, and State Machine
+Phase 2 - Days 3 to 5
+Add aspect-ratio correction, palm-span scaling, per-axis One Euro Filters with dropout resets, the lower-center active control zone, dual-threshold pinch hysteresis, and the four-state machine (Idle → Armed → Triggered → Cooldown). Log gesture events to console and display them live on the HUD.
+Exit gate: Clean pinch, hold, and directional wave events fire reliably on the HUD across three sitting distances with zero retraction double-fires.
+
+Profile System, Clutch Guard, and OS/App Adapters
+Phase 3 - Days 6 to 8
+Connect your event dispatcher to your target adapters (music player, slide deck, or browser game) using external YAML/JSON profiles. Implement the clutch activation gate, continuous-axis rate limiting, and emergency key-release cleanup on exit.
+Exit gate: End-to-end control of one complete real-world target (such as Spotify or PowerPoint) with zero accidental triggers while typing or talking.
+
+Calibration Wizard, Offline Replay QA, and Edge-Case Hardening
+Phase 4 - Days 9 to 11
+Build the 5-second first-run calibration routine, record anonymous coordinate-only test fixtures, and run automated replay tests covering dim lighting, background people, sudden tracking loss, and rapid hand retraction.
+Exit gate: All 10 offline QA scenarios pass deterministically, and a 20-minute continuous desk soak test shows no memory growth or thermal throttling.
+
+UX Polish, Packaging, Permissions Onboarding, and Release
+Phase 5 - Days 12 to 14
+Add first-run permission checks, subtle audiovisual feedback, tray/minimized mode, and packaging (standalone executable or self-hosted HTTPS web app). Document setup, privacy guarantees, and OS caveats.
+Exit gate: A fresh test on a clean user account or second machine installs, calibrates, and works inside 3 minutes without touching config files manually.
+
+2. Internal Data Contracts and Optional Bridge Architecture
+Keep every module blind to how its neighbors work by enforcing four strict internal data contracts. When every layer communicates through fixed record shapes, you can swap camera drivers, vision models, or OS backends without rewriting gesture math.
+
+Core Internal Message Contracts
+Boundary	Record Name	Required Fields	Engineering Rule
+Capture → Vision	Frame Packet	Image buffer (RGB), pixel width, pixel height, monotonic timestamp (ms), mirrored flag	Never pass wall-clock time; strictly enforce increasing timestamps.
+Vision → Processing	Hand Observation	Timestamp (ms), tracking status (detected/lost), primary handedness label, confidence score, 21 normalized 3D points, 21 world-space 3D points	If multiple hands appear, resolve ownership before emitting this record so downstream layers only ever see the active hand.
+Processing → Gesture Engine	Feature Vector	Timestamp (ms), palm span reference, palm center inside-zone boolean, filtered thumb–index pinch ratio, five finger-extension booleans, smoothed horizontal/vertical palm velocities, dropout-reset flag	All distances must already be aspect-corrected and normalized by palm span; zero raw pixels allowed past this point.
+Gesture Engine → Action Dispatcher	Gesture Event	Timestamp (ms), active profile ID, gesture name (e.g., pinch_tap, pinch_slide, wave_right), phase (start, update, end), normalized analog value (0.0 to 1.0 for sliders), confidence score	Discrete triggers fire exactly once on start; continuous axes emit throttled update events only when movement exceeds the deadband.
+Hybrid Architecture: Browser Tracking + Desktop OS Control (Local WebSocket Bridge)
+If you want the zero-install UI and GPU acceleration of JavaScript in the browser while still controlling desktop apps (Spotify, PowerPoint, Windows/macOS volume), split the app into two lightweight processes connected over a local WebSocket bridge:
+
+Browser Client (Vision + HUD): Runs MediaPipe Tasks Vision in a Web Worker, processes smoothing and state-machine transitions locally, and sends only tiny Gesture Event JSON messages (never video frames or raw landmarks) to the local bridge.
+
+Local Desktop Bridge (Action Runner): A minimal headless background service bound strictly to the loopback address (127.0.0.1 on a dedicated local port) that translates incoming Gesture Events into OS media or keyboard commands.
+
+Mandatory Security Rules for the Bridge:
+
+Never bind to all network interfaces (0.0.0.0)—otherwise anyone on the same Wi-Fi network could inject keystrokes into your computer.
+
+Origin validation + session token: Reject WebSocket handshakes from untrusted browser origins and require a random per-launch secret token pasted or paired during startup.
+
+Watchdog dead-man switch: Require a lightweight heartbeat every 250 ms while any continuous hold or game key is pressed. If the browser tab crashes, freezes, or switches away, the desktop bridge automatically releases all held inputs within 300 ms.
+
+Strict action allowlist: Map only named gesture events (like media_next or volume_set)—never accept arbitrary raw keyboard strings or shell commands over the socket.
+
+3. Offline QA & Deterministic Replay Test Suite
+Waving your hand at a webcam to verify every tweak is slow, inconsistent, and hides subtle regressions. Record anonymous landmark coordinate streams (just the timestamp and 21 numerical coordinates per frame—no video) during real sessions, store them as test fixtures, and replay them through your Processing and Gesture Engine layers automatically.
+
+Fixture ID	Recorded Scenario	What It Simulates	Expected Outcome (Pass Criteria)
+QA-01	Clean Pinch Tap (3 distances)	Pinch at 45 cm, 75 cm, and 110 cm from camera	Fires exactly 1 pinch_tap per attempt at all three distances with identical ratio response.
+QA-02	Threshold Boundary Hover	Fingers trembling right at the pinch edge for 3 seconds	Fires at most 1 engage event; zero rapid on/off oscillation (proves hysteresis works).
+QA-03	Wave + Natural Retraction	Crisp right wave followed immediately by pulling hand back left	Fires exactly 1 wave_right; reverse return produces zero wave_left events.
+QA-04	Conversational Hand Talking	60 seconds of expressive gesturing while speaking on a video call	Zero triggered actions across all profiles (validates active zone, arming timer, and clutch).
+QA-05	Pinch-to-Slide Volume	Pinch-and-hold, move slowly up/down, pause, then release	Smooth monotonic analog updates capped at 15–20 Hz; zero false swipe events during release.
+QA-06	Mid-Gesture Tracking Dropout	Hand vanishes abruptly for 6 frames mid-pinch, then reappears across screen	Filters reset cleanly, held state releases safely, and re-entry causes zero velocity spike swipe.
+QA-07	Multi-Person Background Walk	Second person crosses behind user and waves briefly	Primary hand lock remains unbroken; background hand triggers zero actions.
+QA-08	Dim-Light Motion Blur Burst	15 seconds of noisy, low-confidence jittery frames	Confidence gates reject unstable frames cleanly without crashing or firing phantom clicks.
+QA-09	Resting Desk Hand & Drink Reach	Reaching across frame for a coffee cup and resting hand near keyboard	Spatial active-zone gate suppresses 100% of out-of-zone movement.
+QA-10	Sustained Mute Hold vs. Brief Fist	Closing hand for 250 ms vs. holding a firm fist for 1,000 ms	250 ms close resets cleanly to Idle; 1,000 ms hold arms and triggers Mute once.
+4. UX, Onboarding, and Human-Factors Design
+Even mathematically flawless gesture recognition feels broken if the user cannot tell why an action did or did not fire. Build these four user-experience standards into the product:
+
+1. Guided First-Run Onboarding (Under 60 Seconds)
+Preflight Diagnostics: Automatically check webcam availability, active frame rate, lighting brightness warning (flag overly dark or backlit frames), and OS input permissions (for example, guiding macOS users directly to the Accessibility toggle before they try controlling slides).
+
+5-Second Calibration Capture: Record neutral palm span, relaxed open hand, and natural pinch baseline—saving personal thresholds automatically.
+
+Safe Practice Sandbox: Before enabling real desktop control, display an interactive practice panel with a mock audio player and mock 3-slide deck. Users practice pinching and waving with immediate visual feedback until they feel confident.
+
+2. Unmistakable State Visibility (Without Screen Clutter)
+Three-Color State Language: Use one consistent color scheme across the HUD, system-tray icon, and optional mini status pill: Gray (Sleeping / Clutch Disengaged), Amber (Arming / Hold Progress Ring Filling), and Green (Active / Triggered).
+
+Progressive Hold Feedback: Whenever a gesture requires a hold (such as an 800 ms mute or 1-second clutch wake), draw a radial progress ring around the palm center so the user sees exactly how long to hold instead of guessing.
+
+Minimized Background Mode: Once calibrated, users do not want a giant webcam preview covering their presentation or movie. Offer a Compact Pill (tiny corner badge showing active profile and state dot) and a Headless Tray Mode (camera runs silently in background with tray-icon state color and optional soft sound effects).
+
+3. Ergonomics and Profile Switching
+Low-Fatigue Active Zone: Anchor the active control rectangle in the lower-center area of the frame so the user's elbow rests comfortably on a desk or chair arm.
+
+Explicit Profile Switching: Support dedicated hotkeys and tray menu toggles between Music, Slides, and Game modes. Optionally add an Auto-Profile Watcher that checks the active desktop window title (e.g., switching to Slides automatically when Keynote, PowerPoint, or Google Slides is in focus, and falling back to Music otherwise).
+
+Universal Safety Controls: Reserve one unmistakable global hotkey (such as a multi-key chord) that immediately pauses all gesture output, plus an automatic idle timeout (e.g., sleep after 15 seconds of no hand presence) so walking away from the desk leaves the controller safely disarmed.
+
+5. Production Troubleshooting & Failure-Mode Playbook
+When something behaves strangely during development or real-world use, trace it systematically from hardware up to OS dispatch using this reference matrix:
+
+Observed Symptom	Most Likely Root Cause	Quick Diagnostic Check	Permanent Engineering Fix
+Gestures show green on HUD, but slides/music do not react	Target window lacks focus (keyboard mode), macOS Accessibility permission missing, or Linux Wayland blocking X11 injection	Check permission status indicator and test OS media adapter directly via CLI	Use native background media APIs (Core Audio / AppleScript / MPRIS), guide Accessibility setup, and use uinput/evdev on Wayland.
+Right wave triggers "Next" and immediately triggers "Previous"	Hand retraction back to resting center registers as an opposite swipe	Replay wrist horizontal velocity graph on HUD right after swipe	Add a 750–900 ms opposite-direction lockout plus a zero-velocity rest check before re-arming waves.
+Play/Pause toggles rapidly 2–3 times on one pinch	Single flat threshold without hysteresis or missing release cooldown	Watch raw pinch ratio oscillate around the cutoff line	Separate engage (0.28) and release (0.38) thresholds and enforce a 600 ms post-trigger cooldown.
+Browser tracking slows to 1 FPS when you switch to another window/tab	Browsers aggressively throttle animation loops and timers in background tabs to save battery	Check FPS counter while browser window is minimized or unfocused	Keep the controller tab visible in a small Picture-in-Picture or side window, run vision in a Web Worker, or use the native Python stack for background desktop control.
+Pinch works close up, fails when leaning back in chair	Pixel-distance thresholding or missing aspect-ratio correction	Compare reported pinch distance at 50 cm vs. 100 cm	Divide aspect-corrected fingertip distance by Wrist (0)–Middle_MCP (9) palm span.
+Left and right swipes act backwards	Frame mirrored for preview but unmirrored for inference (or vice versa)	Move hand physically right and verify normalized x increases	Mirror the camera frame once immediately after capture and pass the mirrored frame to both inference and HUD.
+CPU hits 80–100% and laptop fan screams	Capturing at 1080p/4K, tracking 2 hands unnecessarily, or running in IMAGE mode	Check active capture dimensions, hand limit, and running mode in logs	Cap capture at 640×480 or 720p, set max hands to 1, use VIDEO or LIVE_STREAM mode, and skip drawing the full video preview when minimized.
+Volume slider jumps erratically or lags OS audio	Firing volume API calls on every single 30 FPS frame without deadband	Count audio adapter calls per second in debug log	Apply stronger One Euro smoothing on the analog axis, ignore deltas under 2–3%, and cap audio API updates to 15–20 Hz.
+Game character keeps running right after hand leaves camera	Held key-down event never received a matching key-up on tracking loss	Pull hand quickly out of frame during an active hold	Tie dropout resets and shutdown hooks directly to a mandatory "release all active held inputs" routine.
+6. Packaging, Distribution, and Project-Success Checklist
+Choosing the Right Distribution Model
+Dimension	Python Desktop Application	JavaScript Web Application / PWA
+Packaging Approach	Bundle Python runtime, dependencies, and the .task model into a self-contained app bundle (e.g., PyInstaller, Nuitka, or Briefcase) so end users never touch a terminal.	Static production bundle deployed to any HTTPS host (Netlify, Vercel, Cloudflare Pages, GitHub Pages) with .task and .wasm assets self-hosted on the same origin.
+Startup & Bundle Size	Larger download (~150–300 MB because of OpenCV + MediaPipe binaries), instant offline startup once installed.	Tiny initial page load plus ~8–12 MB cached model/WASM assets; installs as an offline-capable PWA with zero installer friction.
+OS Trust & Signing	Unsigned executables trigger Windows SmartScreen and macOS Gatekeeper warnings. Professional public distribution requires code signing (and Apple notarization on macOS); for open-source/portfolio use, provide clear source install instructions plus checksums.	Trusted automatically by browsers over HTTPS; user grants camera access with a single native browser dialog.
+Updates & Model Versioning	Ship versioned GitHub Releases with a manifest checksum verifying the bundled model file.	Instant zero-friction updates on page reload with immutable hashed asset URLs.
+What Makes the Project Look Truly Professional (Portfolio & Release Standards)
+Visual Proof Over Walls of Text: Record a crisp 30-second side-by-side screen capture showing your diagnostic HUD (skeleton, active box, state indicator, FPS) reacting alongside a real music player, slide deck, and browser game.
+
+Measured Performance Table in README: Publish real benchmark numbers from your own hardware (CPU model, webcam resolution, average FPS, measured end-to-end latency, CPU utilization %, and false-positive count across a 5-minute desk test).
+
+Explicit Compatibility & Privacy Section: State exact tested OS versions, Python/browser versions, required permissions, and a plain-language guarantee that all camera processing stays 100% local on-device with zero video storage or network uploads.
+
+Clean Configuration Separation: Keep every user-editable threshold, hotkey, and profile mapping outside source files in documented YAML/JSON config files with safe fallback defaults if a user edits a value incorrectly.
+
+Graceful Failure Everywhere: Unplugging the webcam, denying camera permission, missing a model file, or running without Accessibility permission should display a plain, actionable message—never a raw crash stack trace.
+
+final and last rpomt to do eevrythign so taht AI cna fix busg and eveyrhtig allthe stuff pealse
+
+Fill in the four bracketed fields at the top of the prompt below, then paste the entire block into your AI coding assistant (such as Cursor, Claude Code, Windsurf, GitHub Copilot, or Gemini). It contains the full architecture, math tolerances, platform rules, QA test suite, and an autonomous bug-fixing protocol so the AI builds cleanly and fixes its own issues without breaking working layers.
+
+Master Build, Verification & Auto-Debug Prompt
+Plaintext
+# MASTER ENGINEERING PROMPT: PRODUCTION WEBCAM AIR-GESTURE CONTROLLER
+
+## 0. MY PROJECT CONFIGURATION (EDIT THESE 4 LINES BEFORE RUNNING)
+- Target Stack: [Choose one: Python Desktop App / JavaScript Browser App / Hybrid Browser-to-Desktop WebSocket Bridge]
+- Target Operating System(s): [Choose: Windows / macOS Apple Silicon / Linux X11 / Linux Wayland]
+- Target Use Cases: [Choose: Music Control / Slide Decks / Browser Game / All Three]
+- Webcam Spec: [e.g., Built-in 720p 30 FPS laptop camera]
+
+---
+
+## 1. ROLE & EXECUTION MANDATE
+Act as a Principal Computer Vision & Systems Engineer. Build a complete, production-grade, 100% local, privacy-preserving Webcam Air-Gesture Controller using Google's modern MediaPipe Tasks Hand Landmarker API.
+
+STRICT RULES:
+1. NEVER use the deprecated legacy `mediapipe.solutions.hands` API. Use only the current MediaPipe Tasks Hand Landmarker with a locally stored float16 `hand_landmarker.task` model bundle.
+2. NEVER hardcode raw pixel thresholds, magic gesture numbers, or platform assumptions inside vision or camera files. Externalize all tunable parameters into validated config/profile files with safe fallback defaults.
+3. NEVER skip error handling, permission checks, cleanup hooks, or automated tests.
+4. Keep every layer strictly decoupled so vision, signal math, gesture logic, OS/app actions, UI, and tests can be modified or debugged independently.
+
+---
+
+## 2. MANDATORY MODULAR ARCHITECTURE & FILE MAP
+Scaffold and maintain strict separation across these modules (adapt file extensions to my chosen stack):
+- `models/` — Local `hand_landmarker.task` bundle plus an automated one-time fetch/verify script.
+- `config/` — Global app settings, One Euro Filter tuning parameters, and separate per-target profiles (`music`, `slides`, `browser_game`).
+- `core/` — Immutable internal data contracts (Frame Packet, Hand Observation, Feature Vector, Gesture Event) and a strictly monotonic millisecond clock + FPS tracker.
+- `capture/` — Webcam initialization (640x480 or 1280x720), single mirror-flip at capture, BGR-to-RGB conversion strictly for inference (Python), and clean disconnect/reconnect recovery.
+- `vision/` — MediaPipe Tasks wrapper, running-mode lifecycle management, confidence gates, and single-hand ownership selector (prioritizing the hand inside the active zone or largest palm span).
+- `processing/` — Aspect-ratio correction, palm-span normalization (`Wrist 0` to `Middle_MCP 9`), per-axis One Euro Filter with tracking-dropout state resets, and geometric feature extraction (pinch ratio, finger extension states, palm velocities).
+- `gestures/` — Static pose detectors, sliding-window directional wave detector, 4-state machine (`Idle -> Armed -> Triggered -> Cooldown`) with dual-threshold hysteresis and retraction lockout, plus the Clutch safety guard.
+- `actions/` — Profile-driven event dispatcher routing Gesture Events to isolated target/OS adapters (Windows Core Audio, macOS AppleScript + Accessibility preflight, Linux MPRIS `playerctl` + Wayland-safe input handling, or browser media/slides/game targets). If using the Hybrid Bridge, enforce loopback-only binding (`127.0.0.1`), origin validation, per-session token auth, an explicit action allowlist, and a 300 ms heartbeat dead-man switch that releases held inputs on disconnect.
+- `ui/` — Diagnostic HUD (mirrored skeleton, lower-center active zone box, live pinch meter with engage/release markers, radial hold progress ring, 3-color state badge [Gray=Sleeping, Amber=Arming, Green=Active], FPS), minimized pill/tray mode, and a 5-second first-run calibration wizard + safe practice sandbox.
+- `tests/` — Deterministic offline unit and coordinate-replay tests covering all 10 required QA scenarios below.
+
+---
+
+## 3. MANDATORY VISION, MATH & GESTURE SPECIFICATIONS
+Implement these exact engineering standards:
+- Running Mode: Use `VIDEO` mode (strictly monotonic millisecond timestamps from an internal monotonic clock) for deterministic processing/replay, or `LIVE_STREAM` mode (with duplicate-timestamp guards) for ultra-low-latency live control. Never use stateless `IMAGE` mode for webcam video. For JavaScript, run inference inside a dedicated Web Worker using transferable frames and self-hosted same-origin `.task` and `.wasm` assets over HTTPS/localhost.
+- Confidence & Hand Limits: Default `num_hands = 1`, detection confidence `0.60–0.70`, presence confidence `0.55–0.65`, tracking confidence `0.50–0.60`.
+- Mirroring Convention: Mirror the webcam frame ONCE immediately after capture and use that same mirrored coordinate frame for inference, handedness mapping, and HUD rendering so left/right waves never invert.
+- Scale & Aspect Invariance: Multiply normalized horizontal coordinates by `(width / height)` before any distance calculation. Divide all pinch/spread distances by the aspect-corrected palm span (`Wrist 0` to `Middle_MCP 9`) so gestures work identically from 45 cm to 110 cm away.
+- One Euro Filter & Dropout Reset: Apply One Euro filtering per tracked axis/control value (starting defaults: `min_cutoff = 1.0 Hz` general / `0.5 Hz` pointer / `1.6 Hz` games, `beta = 0.02`, `d_cutoff = 1.0 Hz`). If tracking drops for more than 3–5 consecutive frames, IMMEDIATELY flush all filter histories, clear velocity ring buffers, reset the state machine to `Idle`, and release any held keys/actions.
+- Hysteresis & Timing Budgets:
+  - Pinch dual thresholds: engage at or below `0.28` palm span; release at or above `0.38` palm span (overridden automatically by user calibration).
+  - Arming debounce: `120–180 ms` for toggles (Play/Pause), `700–900 ms` for destructive/mode holds (Mute, Clutch wake), `0–40 ms` for game tap actions.
+  - Cooldowns: `500–700 ms` after discrete toggles; `700–900 ms` after directional waves.
+  - Directional Waves: Rolling `250–350 ms` velocity window; horizontal travel must be at least `2.0x` vertical travel; include a `750–900 ms` opposite-direction retraction lockout (or velocity-near-zero reset) so pulling your hand back to center never double-triggers.
+  - Continuous Axes (Volume/Steering): Ignore deltas under `2–3%` deadband and rate-limit OS audio API calls to `15–20 Hz`.
+- Ergonomics & Clutch Safety: Place the active control box in the lower-center 55–65% of the frame (so elbows rest on the desk). Gate all output behind both the spatial active box AND an intentional clutch (hotkey, 1-second open-palm wake, or 15-second idle auto-sleep). Include one universal emergency kill/pause hotkey and guaranteed key-up cleanup on shutdown or crash.
+- Privacy: Process 100% on-device. Never upload frames or save raw webcam video to disk. Debug/QA recordings must store anonymized numerical coordinates only.
+
+---
+
+## 4. PHASED BUILD WORKFLOW (DO NOT SKIP PHASES)
+Build and verify one phase at a time. Run checks and confirm the exit gate before advancing:
+- Phase 1: Project scaffold, model fetcher, webcam pipeline, mirror/color checks, and diagnostic HUD with live 21-landmark overlay and FPS counter.
+- Phase 2: Normalization, One Euro Filter, dropout reset, feature extraction, 4-state machine, hysteresis, retraction lockout, and live HUD gesture indicators (zero OS actions yet).
+- Phase 3: External YAML/JSON profile loader, clutch guard, OS/target adapters, preflight OS permission diagnostics, and safe shutdown cleanup.
+- Phase 4: 5-second calibration wizard, safe practice sandbox, synthetic/recorded landmark fixture generator, and automated QA replay suite.
+- Phase 5: Minimized HUD/tray mode, performance profiling, full README (setup, OS permissions, privacy guarantee, troubleshooting table), and packaging instructions.
+
+---
+
+## 5. MANDATORY AUTOMATED QA SUITE (10 REPLAY SCENARIOS)
+Create automated deterministic tests (replaying numerical landmark fixtures through Processing + Gesture Engine without needing a live webcam) verifying ALL 10 cases pass:
+1. QA-01 Distance Invariance: Pinch at 45 cm, 75 cm, and 110 cm fires identically.
+2. QA-02 Boundary Hover: Finger trembling on pinch boundary fires at most once (proves hysteresis).
+3. QA-03 Wave + Retraction: Right wave followed by return-to-center fires exactly one `wave_right` and zero `wave_left`.
+4. QA-04 Talking With Hands: 60 seconds of conversational hand motion triggers zero actions.
+5. QA-05 Pinch-Slide Volume: Smooth monotonic analog updates capped at 15–20 Hz with no release swipe.
+6. QA-06 Tracking Dropout: Abrupt 6-frame dropout mid-pinch resets filters, releases held state, and produces zero re-entry velocity spike.
+7. QA-07 Background Person: Second person crossing/waving in background does not steal focus or fire events.
+8. QA-08 Low-Light Noise Burst: Low-confidence jittery frames are rejected cleanly with no crash or phantom triggers.
+9. QA-09 Out-of-Zone Reach: Reaching across frame outside the active box produces zero triggers.
+10. QA-10 Short Fist vs. Sustained Mute: 250 ms fist resets to Idle; 1,000 ms fist triggers Mute exactly once.
+
+---
+
+## 6. AUTONOMOUS BUG-FIXING & SELF-HEALING PROTOCOL
+Whenever an error, test failure, platform quirk, or runtime bug occurs—either during your build or when I report an issue later—follow this exact workflow strictly:
+1. Reproduce First: Before editing production logic, write or update a targeted unit/replay test or diagnostic check that reproduces the failure.
+2. Trace Layer-by-Layer: Isolate which exact pipeline boundary is at fault (`Capture -> Vision -> Normalization -> Filter -> State Machine -> Clutch -> Dispatcher -> OS Adapter`) instead of guessing or adding band-aid delays.
+3. Proactively Audit These Known Trap Bugs Before Finishing:
+   - Deprecated `solutions.hands` import or missing `.task` model path/MIME type.
+   - Non-monotonic or duplicate timestamps crashing MediaPipe video/stream inference.
+   - Left/right swipe inversion from double-mirroring or unmirrored inference.
+   - macOS Accessibility permission silently dropping injected keyboard events.
+   - Linux Wayland blocking legacy X11 keyboard tools.
+   - Volume slider flooding OS audio APIs or trembling without a deadband.
+   - Hand retraction triggering opposite swipe immediately after a wave.
+   - Velocity spike false swipe when hand re-enters the camera frame after dropout.
+   - Held game/media key remaining stuck down after tracking loss or program crash.
+   - Background browser tab throttling inference timers to 1 FPS.
+4. Minimal Root-Cause Patch: Fix the true root cause cleanly without weakening confidence gates, disabling hysteresis, or deleting safety guards.
+5. Full Regression Verification: Re-run ALL 10 QA replay tests, static linting/type checks, and a startup/shutdown smoke test.
+6. Concise Debug Report: After fixing any bug, summarize in plain English: (a) Root Cause, (b) Files Changed, (c) Verification Proof that all tests pass, and (d) Any OS setting or user action required.
+
+Begin now by confirming my configuration and executing Phase 1 completely.
+Companion Bug-Report Trigger (Paste Anytime Something Misbehaves)
+Once the app is built and running on your computer, if you ever hit a glitch, paste this short trigger into the same AI chat to activate its self-healing protocol cleanly without letting it break other features:
+
+Plaintext
+BUG REPORT — RUN SELF-HEALING PROTOCOL (SECTION 6):
+- Stack & OS: [e.g., Python on Windows 11]
+- Active Profile: [Music / Slides / Browser Game]
+- What I did physically: [e.g., Waved right once and pulled hand back]
+- What happened instead: [e.g., Skipped forward then immediately skipped backward]
+- HUD readout / Error log: [Paste console log, FPS, state badge color, or exact error message]
+
+Reproduce this with a failing test first, trace the exact pipeline layer causing it, apply the minimal root-cause fix without weakening existing guardrails, re-run all 10 QA tests, and give me the concise debug report.
+makea last fuinal promt and amke sure ervythgin bigs all the thinsg will be fixed and wrokign proeprly eapsle
+
+Before pasting the final prompt below, three important accuracy fixes were locked in so your AI coding assistant doesn’t generate outdated or crashing code:
+
+Removed legacy API blocked: MediaPipe removed mp.solutions starting in version 0.10.31, and the current PyPI release (1.5.0, December 18, 2026) supports Python 3.9–3.14 on Windows (x86-64/ARM64), Linux (glibc 2.28+, x86-64/ARM64), and macOS 11.0+ ARM64 (no Intel macOS wheel). Note that if you use Windows with pycaw, pin Python 3.10–3.14.   
+PyPI
++ 1
+
+Exact per-platform running mode: Google AI Edge’s current documentation notes that web tasks run synchronously and should pair runningMode: "VIDEO" with requestAnimationFrame rather than LIVE_STREAM, while Python supports both synchronous VIDEO (detect_for_video) and asynchronous LIVE_STREAM (detect_async).   
+Google AI Edge | Google for Developers
+
+Real-world bug fixes baked in: Includes loading the 7.5 MB float16 hand_landmarker.task bundle via model_asset_buffer on Windows to avoid C++ Unicode/non-ASCII path crashes, configuring GPU with automatic CPU fallback on the web, starting from Casiez’s baseline One Euro Filter defaults (min_cutoff = 1.0 Hz, beta = 0.007, d_cutoff = 1.0 Hz), and enforcing same-origin .task serving.   
+Донецький національний університет імені Василя Стуса
+
+Fill in the 5 lines in Section 0, paste the entire block into your AI coding assistant, and let it build, test, audit, and self-fix every layer from start to finish.
+
+Plaintext
+# FINAL MASTER PROMPT: PRODUCTION WEBCAM AIR-GESTURE CONTROLLER
+# (COMPLETE BUILD + HARDENING + AUTOMATED QA + AUTONOMOUS BUG-FIX LOOP)
+
+## 0. MY PROJECT CONFIGURATION (EDIT THESE 5 LINES BEFORE RUNNING)
+- Target Stack: [Python Desktop App / JavaScript Browser App / Hybrid Browser-to-Desktop WebSocket Bridge]
+- Target OS & Architecture: [e.g., Windows 11 x86-64 / macOS 14+ Apple Silicon ARM64 / Linux X11 / Linux Wayland]
+- Python or Browser Version: [e.g., Python 3.12 (Windows pycaw requires 3.10-3.14) / Chrome + Edge]
+- Target Use Cases: [Music Control / Slide Decks / Browser Game / All Three]
+- Webcam Spec: [e.g., Built-in 720p 30 FPS webcam]
+
+---
+
+## 1. ROLE, GOAL & NON-NEGOTIABLE RULES
+Act as a Principal Computer Vision, Signal Processing & Systems Engineer. Build, verify, debug, and harden a complete, production-ready, 100% local, privacy-preserving Webcam Air-Gesture Controller using Google's modern MediaPipe Tasks Hand Landmarker API.
+
+ABSOLUTE RULES:
+1. NEVER use the deprecated/removed legacy `mediapipe.solutions` or `mp.solutions.hands` API (removed in MediaPipe 0.10.31+).
+   - Python modern imports (MediaPipe 1.5.0+): `mediapipe.tasks.BaseOptions`, `mediapipe.tasks.python.vision.HandLandmarker`, `HandLandmarkerOptions`, `RunningMode`, `HandLandmarksConnections`, `drawing_utils`, `drawing_styles`.
+   - Web modern imports: `@mediapipe/tasks-vision` (`FilesetResolver.forVisionTasks`, `HandLandmarker.createFromOptions`, `detectForVideo`).
+   - Platform compatibility check first: verify Python wheel availability (latest `mediapipe` wheels cover Python 3.9-3.14 on Windows x86-64/ARM64, Linux glibc 2.28+ x86-64/ARM64, and macOS 11.0+ ARM64 — no Intel macOS wheel). If using `pycaw` on Windows, enforce Python 3.10-3.14. Warn immediately if my environment mismatches before writing code.
+2. NEVER hardcode raw pixel distances, magic thresholds, or OS hacks inside vision/capture files. Store all tunable parameters in validated YAML/JSON configuration files with safe defaults and schema validation on load.
+3. NEVER weaken confidence gates, remove hysteresis, skip dropout resets, silence exceptions, or leave failing tests just to make the app appear to run.
+4. NEVER claim physical webcam, live OS audio, or GUI tests passed if you cannot execute hardware/GUI tests in your environment. Separate (a) checks you actually ran and verified from (b) concise manual verification steps I must run on my real webcam.
+5. Keep all processing 100% on-device. Never upload video frames, call cloud APIs, or save raw webcam video to disk. Debug/QA logs may record anonymized numeric coordinates only.
+
+---
+
+## 2. REQUIRED DECOUPLED ARCHITECTURE & FILE MAP
+Keep every layer independent so bugs can be isolated and repaired without regressions across layers (adapt extensions to match my chosen stack):
+- `models/` — Local float16 `hand_landmarker.task` bundle (~7.5 MB; optional `gesture_recognizer.task` ~8.0 MB only if static canned signs are requested) plus a one-time fetch-and-SHA256-verify script targeting `https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task`. On Web, copy/self-host `.task` and `.wasm` assets on the same origin under `public/`.
+- `config/` — `app_settings`, `smoothing`, and separate target profiles (`music`, `slides`, `browser_game`), validated with safe fallback defaults on invalid/corrupt user edits.
+- `core/` — Immutable internal data contracts (`FramePacket`, `HandObservation`, `FeatureVector`, `GestureEvent`) and a strictly monotonic millisecond clock (`time.monotonic_ns()` in Python; `performance.now()` monotonic guard in JS) plus rolling FPS tracker.
+- `capture/` — Camera initialization (640x480 or 1280x720, target 30 FPS or 60 FPS for games), single horizontal mirror-flip at capture, BGR-to-RGB conversion strictly for inference (Python), camera-lost detection, and automatic reconnect with backoff.
+- `vision/` — MediaPipe Tasks wrapper, model loading (using `model_asset_buffer` raw bytes on Python/Windows to bypass non-ASCII/Unicode path bugs), running-mode lifecycle management, delegate fallback (`GPU` to `CPU` on Web), clean context/resource disposal, confidence gates, and single-hand ownership selector (preferring the hand inside the active zone or largest palm span).
+- `processing/` — Aspect-ratio correction (`x * width / height`), palm-span normalization (`Wrist 0` to `Middle_MCP 9`), per-axis One Euro Filter bank with mandatory dropout reset, and geometric feature extraction (pinch ratios, finger-extension states, palm center velocity).
+- `gestures/` — Static pose detectors, sliding-window directional wave detector, 4-state machine (`Idle -> Armed -> Triggered -> Cooldown`) with dual-threshold hysteresis and retraction lockout, mutual exclusion (no swipe events during active pinch-slide), and Clutch safety guard.
+- `actions/` — Profile-driven event dispatcher routing `GestureEvent` records to isolated adapters:
+  - Windows: direct Core Audio mixer (`pycaw`, Python 3.10-3.14) + media transport / focus-aware keyboard injection.
+  - macOS: AppleScript (`osascript`) direct Music/Spotify/volume control + Accessibility permission preflight check before keyboard injection.
+  - Linux X11: MPRIS via `playerctl` + standard X11 input injection.
+  - Linux Wayland: MPRIS via `playerctl` + Wayland-safe input backend (`uinput`/`evdev` with clear user-group permission guidance — never run the whole app as root).
+  - Browser: HTML5 audio/video / Web Audio gain, web deck events, and direct game-state axes.
+  - Hybrid Bridge (only if selected): loopback-only WebSocket server (`127.0.0.1` — never `0.0.0.0`), origin check, random per-session token, strict named-action allowlist (no raw shell/key strings), and a 250 ms heartbeat / 300 ms dead-man switch that releases all held inputs on disconnect or tab crash.
+- `ui/` — Diagnostic HUD (mirrored skeleton using `HandLandmarksConnections`, lower-center active zone box, live pinch meter showing engage/release markers, radial hold progress ring, 3-color state badge [Gray=Sleeping, Amber=Arming, Green=Active], active profile, FPS), compact/tray mode, 5-second first-run calibration wizard, and safe practice sandbox (mock player + mock 3-slide deck).
+- `tests/` — Unit tests, synthetic/recorded coordinate-fixture generator, and deterministic offline replay tests covering all 12 QA scenarios below.
+- `scripts/` — Model download/verification script and anonymous coordinate-only recorder (zero video saved).
+- `README.md` — Exact install steps, OS permissions guide, privacy guarantee, measured benchmarks placeholder, troubleshooting matrix, and packaging instructions.
+
+---
+
+## 3. EXACT TECHNICAL, MATH & PLATFORM SPECIFICATIONS
+Implement every standard below accurately:
+
+1. **Running Modes (Platform-Exact):**
+   - Python: use `RunningMode.VIDEO` (`detect_for_video`) for deterministic sync loops and replay testing, OR `RunningMode.LIVE_STREAM` (`detect_async` with `result_callback`) for minimum latency. Never use `RunningMode.IMAGE` for live webcam streams.
+   - JavaScript/Web: Web tasks run synchronously — use `runningMode: "VIDEO"` paired with `requestAnimationFrame` (or `requestVideoFrameCallback`) inspecting only the latest decoded frame (`currentTime !== lastVideoTime`), skipping intermediate frames when busy. Offload inference to a Web Worker when supported, with graceful main-thread fallback if Worker/OffscreenCanvas GPU context fails.
+   - Timestamps: use strictly monotonic integer milliseconds. Guard every call with `if timestamp_ms <= last_timestamp_ms: timestamp_ms = last_timestamp_ms + 1` (or skip duplicate frame) so MediaPipe never throws timestamp-ordering errors.
+
+2. **Model Loading & Hosting Safety:**
+   - Python: verify file existence and minimum integrity/checksum before init; read bytes and pass via `model_asset_buffer` so paths with spaces or non-ASCII/Unicode characters on Windows never crash the C++ loader. Always wrap/close the detector cleanly in a context manager or `finally` block.
+   - Web: serve over `HTTPS` or `localhost`, self-host `.task` and `.wasm` on the same origin (preventing CORS errors), verify server returns binary content (not SPA `index.html` fallback for `.task` files), show an initialization loading state, and try `delegate: "GPU"` first with automatic fallback to `delegate: "CPU"` if WebGL/WebGPU initialization fails.
+
+3. **Confidence Gates & Single-Hand Lock:**
+   - Defaults: `num_hands = 1` (unless 2-hand gesture explicitly enabled), `min_hand_detection_confidence = 0.65`, `min_hand_presence_confidence = 0.60`, `min_tracking_confidence = 0.55`. (Overrideable in config.)
+   - Multi-person lock: if a second hand enters the frame, lock strictly onto the active hand inside the control zone (or largest palm span if none is locked) so background motion cannot hijack control.
+
+4. **Mirroring, Color & Scale Invariance:**
+   - Mirror the frame ONCE right after capture; run inference, handedness interpretation, velocity sign, and HUD drawing all in that exact same mirrored frame. Never double-mirror.
+   - OpenCV reads `BGR`; convert to `RGB` strictly for MediaPipe inference and draw overlays on the original `BGR` buffer so colors remain accurate.
+   - Multiply normalized `x` by `(width / height)` before any Euclidean distance or angle calculation. Normalize all pinch/spread distances by the aspect-corrected palm span (`Wrist 0` to `Middle_MCP 9`) so thresholds hold cleanly from 45 cm to 110 cm.
+
+5. **One Euro Filter & Dropout Reset:**
+   - Per-axis adaptive low-pass smoothing (Casiez et al., CHI 2012 baseline: `min_cutoff = 1.0 Hz`, `beta = 0.007`, `d_cutoff = 1.0 Hz` — expose per-profile overrides in `config/smoothing`, e.g., lower `min_cutoff` around `0.5 Hz` for pointers/volume, higher `min_cutoff` around `1.5-2.0 Hz` for twitch games, and tune `beta` upward if fast normalized-coordinate waves lag).
+   - Tracking Dropout Rule: if no valid hand is detected for more than 3-5 consecutive frames (or confidence collapses), IMMEDIATELY flush all filter memories, clear velocity ring buffers, transition the state machine to `Idle`, and invoke `release_all_held_inputs()`.
+
+6. **State Machine, Hysteresis, Anti-Retraction & Deadband:**
+   - States: `Idle -> Armed -> Triggered (or Active) -> Cooldown -> Idle`.
+   - Pinch hysteresis: engage at or below `0.28` palm spans; release at or above `0.38` palm spans (updated automatically by calibration).
+   - Arming debounce: `120-180 ms` for toggles (Play/Pause), `700-900 ms` for destructive/mode holds (Mute, Clutch wake), `0-40 ms` for game actions.
+   - Cooldowns: `500-700 ms` after discrete toggles; `700-900 ms` after directional swipes.
+   - Directional waves: rolling `250-350 ms` velocity buffer; require horizontal displacement at least `2.0x` vertical displacement and speed above configured palm-spans/sec threshold; enforce `750-900 ms` opposite-direction retraction lockout (plus near-zero velocity reset) so returning your hand to center never fires the reverse command.
+   - Continuous axes (volume/steering): ignore changes smaller than `2-3%` deadband and cap OS audio API calls to `15-20 Hz`. Lock out swipe triggers while a pinch-slide is active.
+
+7. **Ergonomics, Clutch Safety & Graceful Cleanup:**
+   - Anchor the active control box in the lower-center `55-65%` of the frame so elbows rest on a desk.
+   - Gate all output behind BOTH the spatial active box AND an intentional clutch (hotkey, 1-second open-palm wake, or 15-second no-hand auto-sleep).
+   - Provide one universal emergency pause/kill hotkey.
+   - Hook normal exit, `SIGINT`/`SIGTERM`, uncaught exceptions, and camera disconnect to guarantee `release_all_held_inputs()` runs so no key stays stuck down.
+
+---
+
+## 4. COMPLETE KNOWN-BUG AUDIT CHECKLIST (PREVENT & FIX ALL 16)
+Before declaring the project done, audit every file against ALL 16 real-world failure modes and prove each is eliminated:
+1. Legacy `mp.solutions` / `AttributeError` import crash.
+2. Missing, truncated, wrong-MIME (`.task` served as HTML), or CORS-blocked model/WASM assets.
+3. Windows non-ASCII / Unicode / spaces path crash in MediaPipe C++ loader (fixed via `model_asset_buffer`).
+4. Python/dependency mismatch (e.g., Intel macOS wheel gap, `pycaw` on Python 3.9, `numpy`/OpenCV conflicts).
+5. Non-monotonic or duplicate millisecond timestamps throwing inference exceptions.
+6. Double-mirroring or unmirrored inference inverting left/right waves and handedness.
+7. `BGR` passed directly to MediaPipe without `RGB` conversion (degraded landmark accuracy) or wrong preview colors.
+8. Aspect-ratio distortion on 16:9 webcams breaking pinch/circle geometry.
+9. Distance failure (pixel thresholds failing when leaning back/forward).
+10. Pinch boundary chattering from single flat threshold (missing hysteresis/cooldown).
+11. Hand-retraction double-fire (right swipe immediately followed by false left swipe).
+12. Post-dropout velocity spike firing phantom swipes on hand re-entry.
+13. Stuck held key/button after tracking loss, tab crash, bridge disconnect, or app exception.
+14. OS input silently failing: macOS missing Accessibility permission, Linux Wayland blocking X11 tools, or keyboard shortcuts sent to unfocused music players.
+15. CPU spike / thermal throttling / memory leak (unbounded buffers, 4K capture, `num_hands = 2`, drawing hidden HUD when minimized, unclosed detector handles).
+16. Web GPU delegate crash or background browser tab throttling timers to ~1 FPS (handle GPU-to-CPU fallback cleanly and surface clear tab-visibility warning / PiP guidance).
+
+---
+
+## 5. MANDATORY AUTOMATED QA SUITE (12 DETERMINISTIC SCENARIOS)
+Build runnable automated tests (replaying numerical landmark fixtures without needing a physical webcam) and verify ALL 12 pass:
+- QA-01 **Distance Invariance:** Pinch at simulated 45 cm, 75 cm, and 110 cm fires identically.
+- QA-02 **Aspect-Ratio Correction:** Identical circular pinch on 4:3 and 16:9 frame dimensions yields consistent ratios.
+- QA-03 **Hysteresis Boundary Hover:** 3 seconds of noise oscillating across the pinch threshold triggers at most once.
+- QA-04 **Wave + Retraction:** Right wave + fast return-to-center fires exactly 1 `wave_right` and 0 `wave_left`.
+- QA-05 **Conversational Talking:** 60 seconds of expressive hand motion produces 0 unintended actions.
+- QA-06 **Pinch-Slide Volume:** Smooth monotonic analog output capped at 15-20 Hz, deadband suppresses micro-jitter, and release produces 0 swipes.
+- QA-07 **Mid-Gesture Dropout:** Abrupt 6-frame tracking loss during an active hold/pinch flushes filters, calls `release_all_held_inputs()`, resets to `Idle`, and causes 0 re-entry spikes.
+- QA-08 **Multi-Person Background:** Second hand crossing/waving behind primary user causes 0 stolen focus or triggers.
+- QA-09 **Low-Light Noise Burst:** Jittery low-confidence frames reject cleanly with no crash or phantom triggers.
+- QA-10 **Out-of-Zone Reach:** Drinking coffee / resting hand outside the active box produces 0 triggers.
+- QA-11 **Short Fist vs. Sustained Mute:** 250 ms fist resets to `Idle`; 1,000 ms fist triggers Mute exactly once.
+- QA-12 **Timestamp & Resource Safety:** Duplicate/non-monotonic timestamps, corrupt config YAML/JSON, missing camera device, and forced bridge disconnect (if Hybrid) all recover or exit cleanly with 0 stuck keys and 0 leaked resources.
+
+---
+
+## 6. PHASED EXECUTION + AUTONOMOUS SELF-HEALING LOOP
+Execute Phases 1 through 5 strictly in order. Do NOT skip testing between phases:
+- **Phase 1:** Verify environment compatibility, scaffold project, add model downloader + checksum verifier, build camera pipeline + monotonic clock + diagnostic HUD (zero OS actions yet). Verify startup/shutdown smoke check.
+- **Phase 2:** Build normalization, One Euro Filter bank, dropout reset, feature extraction, 4-state machine, hysteresis, retraction lockout, and live HUD readouts.
+- **Phase 3:** Add validated config/profile loader, clutch guard, OS/app adapters (+ secured WebSocket bridge if selected), OS permission preflight diagnostics, and guaranteed cleanup hooks.
+- **Phase 4:** Add 5-second calibration wizard, safe practice sandbox, fixture generator, and all 12 automated QA replay tests.
+- **Phase 5:** Add compact/tray UI mode, run full lint/type-check/test suite, run the 16-item bug audit, finalize `README.md` with setup, permissions, privacy guarantee, troubleshooting table, and packaging steps.
+
+**WHENEVER ANY ERROR, WARNING, OR TEST FAILURE OCCURS (LOOP UNTIL CLEAN):**
+1. Reproduce it with a targeted failing test or minimal diagnostic check first.
+2. Trace the exact pipeline boundary at fault (`Config -> Capture -> Vision -> Normalizer -> Filter -> State Machine -> Clutch -> Dispatcher -> OS/Bridge Adapter -> Cleanup`) — never guess or add band-aid sleeps.
+3. Apply the smallest root-cause fix without weakening guardrails or removing safety checks.
+4. Re-run static checks (lint/types), ALL 12 QA replay tests, and the startup/shutdown smoke check.
+5. Repeat until every runnable check exits cleanly with zero errors.
+
+---
+
+## 7. REQUIRED FINAL COMPLETION REPORT
+Only after all phases and automated checks pass, finish with a concise, honest engineering report containing:
+1. Exact directory tree created and key architectural decisions.
+2. Commands actually executed + pass/fail output summary (lint, type check, all 12 QA tests, startup/shutdown smoke test).
+3. Confirmation checklist of all 16 known-bug audits (how each was prevented or fixed).
+4. Exact one-command run instructions, required OS permissions (Windows/macOS/Linux/Browser), and a short manual webcam verification checklist covering only what requires my physical camera and ears.
+5. Any known environment limitations or remaining manual steps — zero hidden caveats.
+
+Start now by verifying my Section 0 configuration and executing Phase 1.
+makea last fuinal promt and amke sure ervythgin bigs all the thinsg will be fixed and wrokign proeprly eapsle
+
+This final all-in-one prompt works whether you are starting from an empty folder or fixing bugs in a project you already started. It targets the current mediapipe 1.5.0 Python package (Python 3.9–3.14 on Windows x86-64/ARM64, Linux glibc 2.28+ x86-64/ARM64, and macOS 11.0+ ARM64) and @mediapipe/tasks-vision 1.5.0 for browsers, explicitly blocking the removed mediapipe.solutions API.   
+PyPI
+
+How to use it:
+
+Edit the 6 bracketed lines in Section 0 to match your computer and goal.
+
+Paste the entire block into your AI coding agent (Cursor, Claude Code, Windsurf, Copilot Agent, or Gemini).
+
+Wait until it finishes all phases, passes all 12 automated tests, and prints the Section 7 Proof-of-Working Report.
+
+Plaintext
+# ULTIMATE ALL-IN-ONE PROMPT: WEBCAM AIR-GESTURE CONTROLLER
+# (BUILD OR REPAIR + FULL 18-BUG AUDIT + 12 AUTOMATED QA TESTS + SELF-HEALING LOOP)
+
+## 0. MY CONFIGURATION (EDIT THESE 6 LINES BEFORE RUNNING)
+- Execution Mode: [BUILD FROM SCRATCH / AUDIT AND FIX EXISTING PROJECT]
+- Target Stack: [Python Desktop App / JavaScript Browser App / Hybrid Browser-to-Desktop WebSocket Bridge]
+- Target OS & CPU Architecture: [e.g., Windows 11 x86-64 / macOS Apple Silicon ARM64 / Linux X11 / Linux Wayland]
+- Runtime / Browser Version: [e.g., Python 3.12 (note: Windows pycaw requires 3.10-3.14) / Chrome & Edge]
+- Target Controls: [Music Player / Slide Decks / Browser Game / All Three]
+- Webcam Spec: [e.g., Built-in 720p 30 FPS laptop webcam]
+
+---
+
+## 1. ROLE & STRICT ENGINEERING RULES
+Act as a Principal Computer Vision, Signal Processing, and Systems Engineer. Your job is to deliver a 100% working, thoroughly verified, locally executed Webcam Air-Gesture Controller using Google's modern MediaPipe Tasks Hand Landmarker API — with zero broken imports, zero unfixed bugs, and zero shortcuts.
+
+NON-NEGOTIABLE RULES:
+1. MODERN API ONLY: NEVER import or reference `mediapipe.solutions`, `mp.solutions.hands`, or legacy MediaPipe packages (removed in MediaPipe 0.10.31+).
+   - Python (`mediapipe>=1.5.0`): use `mediapipe.tasks.BaseOptions`, `mediapipe.tasks.python.vision.HandLandmarker`, `HandLandmarkerOptions`, `RunningMode`, `HandLandmarksConnections`, `drawing_utils`, and `drawing_styles`.
+   - Browser (`@mediapipe/tasks-vision@^1.5.0`): use `FilesetResolver.forVisionTasks`, `HandLandmarker.createFromOptions`, and `detectForVideo`.
+2. PREFLIGHT ENVIRONMENT CHECK FIRST: Before writing or editing code, verify OS, CPU architecture, and Python/Node versions. Remember `mediapipe` 1.5.0 wheels support Python 3.9-3.14 on Windows (x86-64/ARM64), Linux (glibc 2.28+ x86-64/ARM64), and macOS 11.0+ ARM64 (no Intel macOS wheel). On Windows with `pycaw`, require Python 3.10-3.14. If my environment has a conflict, stop and state the exact fix immediately.
+3. ZERO HARDCODED PIXEL THRESHOLDS: Every tunable parameter (camera size, confidence gates, smoothing, pinch/wave thresholds, cooldowns, active zone, key/media bindings) MUST live in validated YAML/JSON config files with safe defaults if a file is missing or malformed.
+4. ZERO FAKE FIXES: Never silence errors with bare `except: pass`, never weaken confidence thresholds or disable hysteresis just to make a test pass, and never skip tests.
+5. HONEST VERIFICATION: Clearly separate checks you actually executed in the terminal from physical hardware checks (real webcam lighting, real OS audio/slides) that I must confirm manually.
+6. 100% LOCAL PRIVACY: Never send frames over the network and never save raw webcam video to disk. QA/debug recordings may store anonymized numeric coordinates only.
+
+---
+
+## 2. REQUIRED DECOUPLED ARCHITECTURE & FILE MAP
+Create (or refactor an existing repo into) clean, isolated layers so every bug can be traced to one module without breaking the rest:
+- `models/` — Local float16 `hand_landmarker.task` (~7.5 MB) plus a one-time downloader & SHA-256/integrity verifier script. On Web, self-host `.task` and `.wasm` assets on the same origin under `public/`.
+- `config/` — Global app settings, One Euro Filter settings, and per-target profiles (`music`, `slides`, `browser_game`) with strict schema validation and safe fallback defaults.
+- `core/` — Immutable internal data records (`FramePacket`, `HandObservation`, `FeatureVector`, `GestureEvent`) and a strictly monotonic millisecond clock + rolling FPS counter.
+- `capture/` — Webcam setup (640x480 or 1280x720; 30 FPS default, 60 FPS optional for games), single horizontal mirror-flip right after capture, BGR-to-RGB conversion strictly for inference (Python), disconnect detection, and automatic reconnect backoff.
+- `vision/` — MediaPipe Tasks wrapper, safe model loading (read raw bytes into `model_asset_buffer` in Python so Windows Unicode/spaces paths never crash the C++ loader), proper running-mode setup, Web GPU-to-CPU delegate fallback, resource cleanup on exit, confidence gates, and single-hand ownership lock (active-zone priority or largest palm span).
+- `processing/` — Aspect-ratio correction (`x * width / height`), palm-span scaling (`Wrist 0` to `Middle_MCP 9`), per-axis One Euro Filter bank with mandatory dropout reset, and geometric feature extraction (pinch ratio, finger extension states, palm velocities).
+- `gestures/` — Static pose detectors, sliding-window directional wave detector, 4-state machine (`Idle -> Armed -> Triggered -> Cooldown`) with dual-threshold hysteresis, post-swipe retraction lockout, mutual exclusion (no swipe events during pinch-slide), and Clutch safety guard.
+- `actions/` — Profile-driven dispatcher routing `GestureEvent` records to isolated adapters:
+  - Windows: Core Audio (`pycaw`) direct mixer volume + media transport / focused-window key injection.
+  - macOS: AppleScript (`osascript`) direct Music/Spotify/volume control + Accessibility permission preflight check before keyboard injection.
+  - Linux X11: MPRIS via `playerctl` + X11 input injection.
+  - Linux Wayland: MPRIS via `playerctl` + Wayland-safe input (`uinput`/`evdev` with user-group setup instructions — never run the whole app as root).
+  - Browser: In-page HTML5 media / Web Audio gain, web slide events, and direct game-state axes.
+  - Hybrid WebSocket Bridge (only if selected): bind strictly to `127.0.0.1` (NEVER `0.0.0.0`), verify browser `Origin`, enforce a random per-launch token, allow only named gesture events (never arbitrary shell/key strings), and enforce a 250 ms heartbeat / 300 ms dead-man switch releasing all held inputs if the browser disconnects.
+- `ui/` — Diagnostic HUD (mirrored skeleton, lower-center active zone rectangle, live pinch meter with engage/release lines, radial hold progress ring, 3-color state badge [Gray=Sleeping, Amber=Arming, Green=Active], active profile, FPS), compact/tray mode, 5-second first-run calibration wizard, and safe practice sandbox (mock audio player + mock 3-slide deck).
+- `tests/` — Unit tests, synthetic landmark fixture generator, and deterministic offline replay suite covering all 12 QA scenarios below.
+- `scripts/` — Model setup/verification script and anonymous coordinate-only recorder.
+- `README.md` — Install commands, OS permission guide, privacy guarantee, troubleshooting table, and packaging steps.
+
+---
+
+## 3. EXACT TECHNICAL, MATH & CONTROL STANDARDS
+1. **Platform-Exact Running Modes:**
+   - Python: use `RunningMode.VIDEO` (`detect_for_video`) for deterministic loops and replay tests, or `RunningMode.LIVE_STREAM` (`detect_async` with callback) for lowest live latency. Never use `RunningMode.IMAGE` for webcam video.
+   - Web: use `runningMode: "VIDEO"` paired with `requestAnimationFrame` / `requestVideoFrameCallback`, processing only new video timestamps (`currentTime !== lastVideoTime`). Run inference in a Web Worker when supported with safe main-thread fallback, and try `delegate: "GPU"` with automatic fallback to `delegate: "CPU"`.
+   - Monotonic Timestamps: derive integer milliseconds from a monotonic clock (`time.monotonic_ns()` / `performance.now()`) and enforce strictly increasing values (`timestamp_ms > last_timestamp_ms`) so MediaPipe never throws timestamp-ordering errors.
+2. **Mirroring, Color & Scale Invariance:**
+   - Mirror ONCE at capture; keep inference, handedness, swipe direction, and HUD in the exact same mirrored frame.
+   - Convert OpenCV `BGR` to `RGB` strictly for inference; draw HUD on the original `BGR` frame.
+   - Apply aspect-ratio correction before any distance/angle math, and divide pinch distances by palm span (`Wrist 0` to `Middle_MCP 9`) so gestures work identically from 45 cm to 110 cm.
+3. **Confidence Gates & Single-Hand Lock:**
+   - Default `num_hands = 1`, `min_hand_detection_confidence = 0.65`, `min_hand_presence_confidence = 0.60`, `min_tracking_confidence = 0.55`.
+4. **One Euro Filter & Dropout Reset:**
+   - Baseline defaults: `min_cutoff = 1.0 Hz` (overrideable per profile: ~0.5 Hz for pointer/volume, ~1.6 Hz for twitch games), `beta = 0.007` (tune upward in config if fast waves lag), `d_cutoff = 1.0 Hz`.
+   - Dropout Rule: if tracking drops for more than 3-5 consecutive frames, IMMEDIATELY flush all filter states, clear velocity buffers, reset the state machine to `Idle`, and call `release_all_held_inputs()`.
+5. **Hysteresis, Retraction Lockout & Rate Limiting:**
+   - Pinch dual thresholds: engage <= `0.28` palm spans; release >= `0.38` palm spans (updated automatically by user calibration).
+   - Arming debounce: `120-180 ms` (toggles), `700-900 ms` (Mute / Clutch wake), `0-40 ms` (game taps).
+   - Cooldowns: `500-700 ms` (toggles), `700-900 ms` (swipes).
+   - Waves: `250-350 ms` velocity window; horizontal travel >= `2.0x` vertical travel; `750-900 ms` opposite-direction retraction lockout plus near-zero velocity check so pulling your hand back never triggers the opposite command.
+   - Continuous axes: `2-3%` deadband, capped at `15-20 Hz` OS audio updates; suppress swipes while pinch-sliding.
+6. **Ergonomics, Clutch & Emergency Safety:**
+   - Active control box positioned in lower-center `55-65%` of the frame (desk/armrest elbow comfort).
+   - Dual gate: active zone + clutch (hotkey, 1-second open-palm wake, or 15-second idle auto-sleep).
+   - One universal emergency pause/kill hotkey, plus exit/signal/crash hooks guaranteeing `release_all_held_inputs()` always runs.
+
+---
+
+## 4. MANDATORY 18-BUG AUDIT (VERIFY EVERY SINGLE ONE IS PREVENTED OR FIXED)
+Audit the entire codebase against ALL 18 bugs before finishing:
+1. Legacy `mediapipe.solutions` / `AttributeError` import failure.
+2. Missing, corrupted, wrong-MIME (`.task` returning HTML), or CORS-blocked model/WASM files.
+3. Windows Unicode/spaces file-path crash in MediaPipe C++ loader (solved via `model_asset_buffer`).
+4. Python/OS/package wheel mismatch (e.g., Intel macOS gap, `pycaw` on Python 3.9, OpenCV/NumPy mismatch).
+5. Non-monotonic or duplicate timestamps crashing MediaPipe inference.
+6. Double-mirroring or unmirrored inference inverting left/right waves and handedness.
+7. OpenCV `BGR` passed directly to MediaPipe without `RGB` conversion, or swapped preview colors.
+8. Aspect-ratio distortion on 16:9 webcams breaking pinch/circle geometry.
+9. Raw pixel thresholds breaking when sitting closer or farther from the webcam.
+10. Pinch chattering (rapid double-toggle) from missing hysteresis or missing cooldown.
+11. Hand retraction immediately triggering the reverse swipe after a wave.
+12. Post-dropout velocity spike causing a phantom swipe when the hand re-enters the frame.
+13. Held game/media key staying stuck down after tracking loss, crash, SIGINT, or WebSocket disconnect.
+14. Silent OS input failure (macOS missing Accessibility permission, Linux Wayland blocking X11 keys, or keyboard shortcuts sent to an unfocused music player).
+15. CPU/memory bloat (4K capture, `num_hands = 2`, unbounded history deques, drawing hidden HUD while minimized, unclosed detector handles).
+16. Corrupt or manually broken YAML/JSON config crashing startup instead of falling back safely with a clear warning.
+17. Webcam unplug/busy-device crash instead of graceful pause, key release, and reconnect loop.
+18. Web GPU delegate crash or background browser tab throttling timers to ~1 FPS (handle GPU-to-CPU fallback and warn user when tab loses visibility).
+
+---
+
+## 5. MANDATORY 12-SCENARIO AUTOMATED QA REPLAY SUITE
+Implement and run deterministic offline tests (replaying numerical coordinate fixtures through Processing + Gesture Engine without needing a physical webcam) proving ALL 12 pass:
+- QA-01 **Distance Invariance:** Pinch at 45 cm, 75 cm, and 110 cm triggers identically.
+- QA-02 **Aspect-Ratio Invariance:** Identical circular pinch on 4:3 and 16:9 frames produces matching ratios.
+- QA-03 **Hysteresis Hover:** 3 seconds of jitter right across the pinch boundary triggers at most once.
+- QA-04 **Wave + Retraction:** Right wave followed by fast return-to-center fires 1 `wave_right` and 0 `wave_left`.
+- QA-05 **Talking With Hands:** 60 seconds of conversational gesturing produces 0 triggers.
+- QA-06 **Pinch-Slide Volume:** Smooth monotonic analog output capped at 15-20 Hz, deadband filters micro-jitter, release fires 0 swipes.
+- QA-07 **Mid-Gesture Dropout:** Abrupt 6-frame tracking loss flushes filters, runs `release_all_held_inputs()`, resets to `Idle`, and causes 0 re-entry spikes.
+- QA-08 **Multi-Person Background:** Second person crossing/waving behind primary user steals 0 focus and fires 0 actions.
+- QA-09 **Low-Light Noise Burst:** Jittery low-confidence frames reject cleanly with 0 crashes and 0 phantom clicks.
+- QA-10 **Out-of-Zone Reach:** Reaching for a drink or resting hand outside the active box fires 0 triggers.
+- QA-11 **Short Fist vs. Sustained Mute:** 250 ms fist resets to `Idle`; 1,000 ms fist triggers Mute exactly once.
+- QA-12 **Fault & Resilience Suite:** Duplicate timestamps, corrupt config file, missing camera device, and forced bridge disconnect (if Hybrid) all recover or shut down cleanly with 0 stuck keys and 0 resource leaks.
+
+---
+
+## 6. EXECUTION WORKFLOW & AUTONOMOUS SELF-HEALING LOOP
+- If `Execution Mode = BUILD FROM SCRATCH`: build strictly in 5 phases (1: Preflight + Scaffold + Camera/HUD -> 2: Math + One Euro Filter + State Machine -> 3: Config + Clutch + OS/App Adapters -> 4: Calibration + Practice Sandbox + 12 QA Replay Tests -> 5: Compact/Tray UI + 18-Bug Audit + Docs).
+- If `Execution Mode = AUDIT AND FIX EXISTING PROJECT`: inspect the entire repo first, run existing tests/startup checks, list every defect against Sections 1-5, refactor broken boundaries cleanly, add missing QA tests, and repair every defect systematically.
+
+**AUTONOMOUS SELF-HEALING LOOP (REPEAT UNTIL 100% CLEAN):**
+Whenever ANY test fails, lint/type check flags an issue, dependency breaks, or an audit item is incomplete:
+1. Write or run a minimal failing test/check reproducing the exact defect.
+2. Isolate the exact pipeline boundary at fault (`Config -> Capture -> Vision -> Normalizer -> Filter -> State Machine -> Clutch -> Dispatcher -> OS/Bridge Adapter -> Cleanup`).
+3. Apply the minimal, permanent root-cause fix (never band-aid sleeps or weakened guards).
+4. Re-run linter, type-checker, startup/shutdown smoke test, and ALL 12 QA tests.
+5. Continue looping until EVERY runnable automated check exits with 0 errors.
+
+---
+
+## 7. REQUIRED FINAL PROOF-OF-WORKING REPORT
+Do not stop until all automated checks are green. End with a concise report containing:
+1. **Directory Map:** Final file tree and module responsibilities.
+2. **Executed Verification Output:** Exact commands you ran and real pass/fail results for lint, type checks, smoke test, and all 12 QA scenarios.
+3. **18-Bug Audit Table:** Short confirmation of how each of the 18 bugs was prevented or fixed.
+4. **How to Run Now:** Exact copy-paste install + launch commands, required OS/browser permissions, and a short 2-minute physical webcam checklist covering only the hardware checks I need to confirm with my own hands and speakers.
+5. **Known Limits (if any):** Honest list of anything untestable without physical hardware.
+
+Begin now by confirming Section 0 and running the preflight environment check.
+give methe complete detaisle last promt what we actaully want to aek epasle
+
+Here is the single, complete, all-in-one Master Prompt combining everything we designed—what we are actually making, every exact gesture for Music, Slide Decks, and Browser Games, what is needed vs. not needed, the full file map, exact math and platform rules, UX/calibration, and the automated bug-fixing loop.
+
+You do not need any of the earlier messages. Just fill in the 5 lines in Section 0 and paste the entire block into your AI coding assistant.
+
+Plaintext
+# COMPLETE MASTER PROMPT: WEBCAM AIR-GESTURE CONTROLLER
+# (FULL PRODUCT SPEC + GESTURE MAP + FILE MAP + SCOPE RULES + QA + AUTO-BUG-FIXING)
+
+## 0. MY SETUP (EDIT THESE 5 LINES BEFORE RUNNING)
+- Execution Mode: [BUILD FROM SCRATCH / AUDIT AND FIX EXISTING PROJECT]
+- Target Stack: [Python Desktop App / JavaScript Browser App / Hybrid Browser-to-Desktop WebSocket Bridge]
+- Target OS & Architecture: [e.g., Windows 11 x86-64 / macOS 14+ Apple Silicon ARM64 / Linux X11 / Linux Wayland]
+- Runtime / Browser Version: [e.g., Python 3.12 (Windows pycaw requires 3.10-3.14) / Chrome & Edge]
+- Target Modes to Enable: [Music Control / Slide Decks / Browser Game / All Three]
+
+---
+
+## 1. WHAT WE ARE ACTUALLY MAKING (PRODUCT VISION)
+Build a **100% local, zero-cloud, privacy-preserving Webcam Air-Gesture Controller** powered by Google's modern **MediaPipe Tasks Hand Landmarker** API.
+
+The user sits comfortably at their desk with their elbow resting on the desk or armrest, raises one hand into a lower-center virtual control zone in front of a normal webcam, and controls **three real-world applications in mid-air**—without wearing sensors, without special hardware, and without accidental triggers while typing, drinking water, or talking with their hands:
+
+1. **Music Controller Mode:** Pinch-tap in mid-air to Play/Pause, pinch-and-slide vertically to smoothly adjust system volume, wave right/left to skip to Next/Previous track, and hold a steady closed fist to Mute/Unmute—working even when the music player (Spotify, Apple Music, VLC, browser audio) is minimized in the background.
+2. **Slide Deck Presenter Mode:** Swipe right/left to advance Next/Previous slides (PowerPoint, Keynote, Google Slides, web decks), point with the index finger for a smooth on-screen laser pointer, and hold an open palm steady to pause/resume gesture control while speaking.
+3. **Browser Game Controller Mode:** Steer smoothly left/right using continuous horizontal hand position inside the active box (with a center neutral dead zone), quick pinch-tap for instant jump/fire/grab, and flick two fingers upward for boost/secondary action—with ultra-low latency and zero stuck keys if the hand leaves the camera.
+
+The user gets:
+- A **60-second guided first-run onboarding** (webcam/lighting/OS permission check + 5-second personal hand calibration + a safe built-in practice sandbox with a mock music player and mock 3-slide deck).
+- A **Diagnostic HUD** during setup/testing (mirrored 21-point hand skeleton, lower-center active control zone, live pinch meter with engage/release lines, radial hold progress ring, 3-color status badge [Gray = Sleeping, Amber = Arming, Green = Active], active mode name, and FPS).
+- A **Compact Status Pill / Headless System-Tray Mode** for clean daily use so no webcam window blocks movies, slides, or games.
+
+---
+
+## 2. EXACT GESTURE-TO-ACTION SPECIFICATION
+Implement these exact gestures using MediaPipe's 21 hand landmarks (0 = Wrist, 4 = Thumb_TIP, 8 = Index_TIP, 9 = Middle_MCP, 12 = Middle_TIP, 16 = Ring_TIP, 20 = Little_TIP). Normalize all distances by palm span (`Wrist 0` to `Middle_MCP 9`):
+
+| Mode | Gesture | Landmarks Used | Input Type | Mapped Action | Anti-Jitter / Safety Guardrail |
+|---|---|---|---|---|---|
+| **Music** | Thumb-index pinch tap | `4` <-> `8` vs. palm (`0` to `9`) | Discrete edge trigger | Play / Pause | Engage <= 0.28, Release >= 0.38 (hysteresis); 120-180 ms arming; 600 ms cooldown |
+| **Music** | Pinch-and-hold vertical slide | Midpoint of `4` & `8` (Y-axis) | Continuous analog axis | System volume mixer | Lock out wave detection while pinched; 2-3% deadband; cap OS audio updates to 15-20 Hz |
+| **Music** | Right / Left open-palm wave | `0` & `9` horizontal velocity | Dynamic swipe | Next / Previous track | Rolling 250-350 ms window; horizontal travel >= 2.0x vertical; 750-900 ms opposite-direction retraction lockout |
+| **Music** | Closed fist held steady | `8, 12, 16, 20` curled to palm | Sustained hold (800 ms) | Mute / Unmute | Radial hold progress ring; brief hand closing (< 700 ms) resets cleanly to Idle |
+| **Slides** | Fast right / left swipe | `0` & `9` horizontal velocity | Dynamic swipe | Next / Previous slide | Horizontal travel >= 2.0x vertical; 800 ms cooldown + retraction lockout |
+| **Slides** | Single index finger point | `8` extended; `12, 16, 20` curled | Continuous 2D pointer | On-screen laser pointer | Stronger One Euro smoothing (`min_cutoff ~0.5 Hz`) for rock-steady aiming |
+| **Slides** | Open palm held steady | `4, 8, 12, 16, 20` extended | Sustained hold (1,000 ms) | Toggle gesture clutch (Sleep/Active) | Unmistakable Gray/Amber/Green state badge + subtle sound/visual cue |
+| **Game** | Horizontal palm position | `9` mapped inside active box | Continuous analog axis | Steer / move left-right | Normalized 0.0-1.0 across active box with small neutral center dead zone |
+| **Game** | Quick thumb-index pinch | `4` <-> `8` vs. palm (`0` to `9`) | Low-latency edge trigger | Jump / Fire / Grab | Minimal debounce (0-40 ms); guaranteed release on tracking dropout |
+| **Game** | Two-finger upward flick | `8` & `12` upward velocity | Dynamic burst | Boost / Secondary action | Upward speed burst clearly above normal hand drift + short cooldown |
+
+---
+
+## 3. STRICT SCOPE: WHAT IS NEEDED vs. WHAT IS NOT NEEDED
+Follow these strict boundaries so the build stays fast, reliable, and free of bloat:
+
+- **STRICTLY NEEDED:**
+  - Modern **MediaPipe Tasks Hand Landmarker** (`mediapipe>=1.5.0` in Python; `@mediapipe/tasks-vision@^1.5.0` in Web) with the local float16 `hand_landmarker.task` bundle (~7.5 MB).
+  - Standard 480p or 720p webcam at 30 FPS (60 FPS optional for games) running purely on a normal CPU (or WebGL/WebGPU with CPU fallback in browser).
+  - Decoupled 5-stage pipeline: `Capture -> Vision -> Processing (Normalization + One Euro Filter) -> Gesture Engine (4-State Machine + Clutch) -> Action Dispatcher`.
+  - External validated YAML/JSON config & profile files with safe fallback defaults.
+  - Platform-native media/input adapters, OS permission preflight checks, guaranteed cleanup hooks, and automated offline coordinate-replay tests.
+
+- **STRICTLY NOT NEEDED (DO NOT ADD):**
+  - NEVER use deprecated/removed `mediapipe.solutions` or `mp.solutions.hands` (removed in MediaPipe 0.10.31+).
+  - NO PyTorch, TensorFlow, custom model training, YOLO, cloud vision APIs, databases, user accounts, or telemetry servers.
+  - NO 4K webcam capture, depth cameras (Kinect/RealSense), or dedicated NVIDIA/CUDA GPU requirements.
+  - NO Kalman filters, LSTM/Transformer sequence models, or heavy multi-frame moving averages.
+  - NO saving raw webcam video to disk (only optional anonymized numeric landmark coordinates for QA replay).
+  - NO running the entire desktop app as Administrator/root, and NO hardcoded pixel distances inside source code.
+
+---
+
+## 4. COMPLETE PROJECT FILE MAP
+Build (or refactor into) this exact clean directory structure for my chosen stack:
+
+### If Python Desktop Stack (or Python Local Bridge):
+```text
+air-gesture-controller/
+├── README.md                          # Install, OS permissions, privacy guarantee, benchmarks, troubleshooting, packaging
+├── requirements.txt                   # Pinned dependencies (mediapipe>=1.5.0, opencv-python, pyyaml, OS media/input libs)
+├── pyproject.toml                     # Project metadata, linter, type-checker, and pytest config
+├── models/
+│   └── hand_landmarker.task           # Local float16 model (~7.5 MB), fetched & SHA-256 verified on setup
+├── config/
+│   ├── app_settings.yaml              # Camera size, target FPS, confidence gates, active zone box, active profile
+│   ├── smoothing.yaml                 # One Euro Filter defaults + per-profile overrides
+│   └── profiles/
+│       ├── music.yaml                 # Music gesture mappings, volume deadband, update rate, cooldowns
+│       ├── slides.yaml                # Slide swipe thresholds, laser pointer smoothing, clutch wake settings
+│       └── browser_game.yaml          # Low-latency steer dead zone, pinch tap, flick boost, key bindings
+├── src/gesture_ctrl/
+│   ├── main.py                        # Entry point, preflight checks, lifecycle startup, signal/crash cleanup
+│   ├── config_loader.py               # Schema validation & safe fallback defaults if config is corrupt/missing
+│   ├── core/
+│   │   ├── types.py                   # Immutable contracts: FramePacket, HandObservation, FeatureVector, GestureEvent
+│   │   └── clock.py                   # Strictly monotonic ms clock (time.monotonic_ns) + rolling FPS tracker
+│   ├── capture/
+│   │   └── camera_stream.py           # 640x480 or 1280x720 capture, single mirror-flip, BGR->RGB for vision, reconnect loop
+│   ├── vision/
+│   │   ├── landmarker.py              # MediaPipe Tasks wrapper using model_asset_buffer (Windows Unicode-safe) + cleanup
+│   │   └── hand_selector.py           # Single-hand ownership lock (active-zone priority / largest palm span)
+│   ├── processing/
+│   │   ├── normalizer.py              # Aspect-ratio correction (x * w/h) + palm-span scaling (Wrist 0 to Middle_MCP 9)
+│   │   ├── smoother.py                # Per-axis One Euro Filter bank + mandatory tracking-dropout state flush
+│   │   └── feature_extractor.py       # Pinch ratio, finger extension booleans, palm velocities, active-zone containment
+│   ├── gestures/
+│   │   ├── detectors/
+│   │   │   ├── static_poses.py        # Pinch, fist, open palm, index point detectors
+│   │   │   └── dynamic_waves.py       # Rolling 250-350 ms wave & upward-flick velocity detectors + retraction filter
+│   │   ├── state_machine.py           # Idle -> Armed -> Triggered/Active -> Cooldown + dual hysteresis + mutual exclusion
+│   │   └── clutch_guard.py            # Active-zone + intentional clutch (hotkey / 1s open-palm wake / 15s idle sleep)
+│   ├── actions/
+│   │   ├── dispatcher.py              # Routes GestureEvents to active profile adapter + release_all_held_inputs()
+│   │   ├── keyboard_adapter.py        # Focus-aware keystrokes for slides/games with held-key tracking
+│   │   ├── media_adapter.py           # Unified OS media/volume interface
+│   │   ├── ws_bridge_server.py        # (Only if Hybrid) 127.0.0.1-only WS server, origin/token auth, 300ms dead-man switch
+│   │   └── os_backends/
+│   │       ├── windows_audio.py       # Pycaw Core Audio mixer (Python 3.10-3.14) + Windows media transport
+│   │       ├── macos_media.py         # AppleScript (osascript) media/volume + Accessibility permission preflight
+│   │       └── linux_media.py         # MPRIS playerctl + Wayland-safe input notice (uinput/evdev)
+│   ├── ui/
+│   │   ├── overlay_renderer.py        # Diagnostic HUD (skeleton, active box, pinch meter, hold ring, 3-color badge, FPS)
+│   │   ├── tray_mode.py               # Compact status pill / minimized headless mode + profile switcher + kill hotkey
+│   │   ├── calibration_wizard.py      # 5-second personal palm/open/pinch/wave baseline capture saved to config
+│   │   └── practice_sandbox.py        # Safe built-in mock music player + mock 3-slide deck for risk-free testing
+│   └── utils/
+│       └── logging_setup.py           # Structured logs + optional anonymous numeric coordinate recorder (no video)
+├── tests/
+│   ├── fixtures/                      # Synthetic & recorded numeric landmark coordinate sequences for QA-01 to QA-12
+│   ├── test_features.py               # Distance & aspect-ratio invariance tests
+│   ├── test_state_machine.py          # Hysteresis, debounce, cooldown, dropout reset, and mute hold tests
+│   ├── test_dynamic_waves.py          # Swipe dominance & retraction suppression tests
+│   └── test_resilience.py             # Duplicate timestamps, corrupt config, missing camera, key-release cleanup tests
+└── scripts/
+    ├── download_model.py              # One-time model downloader + SHA-256 integrity verifier
+    └── record_dataset.py              # Anonymous coordinate-only recorder for real-world tuning
+If JavaScript Browser Stack (or Browser Side of Hybrid Bridge):
+Directory tree
+
+Tree
+
+Code
+
+web-air-gesture/
+
+Copy path
+
+index.html
+Webcam stage, HUD canvas, mode switcher, calibration & practice sandbox UI
+
+Copy path
+
+package.json
+@mediapipe/tasks-vision@^1.5.0, dev server, linter, automated test runner
+
+Copy path
+
+public/
+
+Copy path
+
+models/hand_landmarker.task
+Self-hosted same-origin float16 model (prevents CORS & SPA HTML-fallback errors)
+
+Copy path
+
+wasm/
+Self-hosted same-origin MediaPipe WASM runtime files
+
+Copy path
+
+src/
+
+Copy path
+
+app.js
+Camera startup (HTTPS/localhost), Worker controller, tab-visibility warning, state
+
+Copy path
+
+workers/vision_worker.js
+Off-main-thread inference (GPU delegate with automatic CPU fallback)
+
+Copy path
+
+processing/
+
+Copy path
+
+normalizer.js
+Aspect-ratio correction + palm-span scaling
+
+Copy path
+
+one_euro_filter.js
+Speed-adaptive smoothing + dropout reset
+
+Copy path
+
+feature_extractor.js
+Pinch ratio, finger states, palm velocity buffer
+
+Copy path
+
+gesture_engine.js
+4-state machine, hysteresis, retraction filter, clutch guard
+
+Copy path
+
+targets/
+
+Copy path
+
+media_target.js
+In-page HTML5 audio/video & Web Audio gain controller
+
+Copy path
+
+slides_target.js
+Built-in / web slide deck navigation & on-screen laser pointer
+
+Copy path
+
+game_target.js
+Built-in playable demo game + smooth continuous steering/pinch API
+
+Copy path
+
+ws_bridge_target.js
+(Only if Hybrid) Authenticated 127.0.0.1 WebSocket client + 250ms heartbeat
+
+Copy path
+
+ui/
+
+Copy path
+
+hud_canvas.js
+Mirrored skeleton, active zone, pinch meter, hold ring, 3-color badge, FPS
+
+Copy path
+
+calibration_panel.js
+5-second calibration flow + live sensitivity/dead-zone tuning
+
+Copy path
+
+practice_sandbox.js
+Safe mock player + mock 3-slide deck
+
+Copy path
+
+styles/main.css
+Clean responsive layout, loading spinner, high-contrast status indicators
+
+Copy path
+
+tests/
+Automated QA-01 to QA-12 replay tests
+
+Copy path
+5. EXACT TECHNICAL, MATH & PLATFORM SPECIFICATIONS
+Preflight Compatibility Check First: Verify OS, architecture, and Python/Node versions before writing code. Note mediapipe 1.5.0 wheels support Python 3.9-3.14 on Windows (x86-64/ARM64), Linux (glibc 2.28+ x86-64/ARM64), and macOS 11.0+ ARM64 (no Intel macOS wheel). On Windows with pycaw, require Python 3.10-3.14. Warn immediately if my environment mismatches.
+
+Platform-Exact Running Modes & Monotonic Timestamps:
+
+Python: use RunningMode.VIDEO (detect_for_video) for deterministic sync loops/replay, or RunningMode.LIVE_STREAM (detect_async with callback) for lowest live latency. Never use RunningMode.IMAGE for video.
+
+Web: use runningMode: "VIDEO" paired with requestAnimationFrame / requestVideoFrameCallback, processing only new frames (currentTime !== lastVideoTime), inside a Web Worker with main-thread fallback and GPU -> CPU delegate fallback.
+
+Timestamps: strictly increasing integer milliseconds from a monotonic clock (timestamp_ms > last_timestamp_ms), guarding against duplicate frames so MediaPipe never throws ordering errors.
+
+Model & Hosting Safety:
+
+Python: read model file bytes and pass via model_asset_buffer so Windows paths with spaces or Unicode characters never crash the C++ loader; close the detector cleanly on exit.
+
+Web: serve over HTTPS or localhost, self-host .task and .wasm same-origin, verify binary content (not HTML fallback), and show a loading state until ready.
+
+Confidence Gates, Mirroring & Scale Invariance:
+
+Default num_hands = 1, min_hand_detection_confidence = 0.65, min_hand_presence_confidence = 0.60, min_tracking_confidence = 0.55.
+
+Mirror the frame ONCE right after capture; keep inference, handedness, swipe sign, and HUD drawing in that exact mirrored coordinate frame. Convert OpenCV BGR to RGB strictly for inference.
+
+Multiply normalized x by (width / height) before any distance calculation, and normalize by palm span (Wrist 0 to Middle_MCP 9).
+
+One Euro Filter & Mandatory Dropout Reset:
+
+Baseline defaults: min_cutoff = 1.0 Hz (overrideable per profile: ~0.5 Hz for pointer/volume, ~1.6 Hz for games), beta = 0.007 (tunable upward in config for fast waves), d_cutoff = 1.0 Hz.
+
+If tracking drops for > 3-5 consecutive frames, IMMEDIATELY flush all filter histories, clear velocity ring buffers, reset the state machine to Idle, and call release_all_held_inputs().
+
+Ergonomics, Clutch & Safety:
+
+Position the active control zone in the lower-center 55-65% of the frame so the user's elbow rests comfortably on the desk.
+
+Require BOTH active-zone containment AND an armed clutch (hotkey, 1s open-palm wake, or 15s no-hand auto-sleep).
+
+Provide one universal emergency pause/kill hotkey, plus exit/SIGINT/exception/disconnect hooks that ALWAYS release any held keys.
+
+Hybrid Bridge Security (Only If Hybrid Selected):
+
+Bind strictly to 127.0.0.1 (NEVER 0.0.0.0), validate Origin, require a random per-launch token, allow only an explicit allowlist of named gesture actions, and enforce a 250 ms heartbeat / 300 ms dead-man switch releasing all held inputs if the browser tab disconnects or crashes.
+
+6. MANDATORY 12 AUTOMATED QA TESTS & 18-BUG SELF-HEALING AUDIT
+Build and run automated offline coordinate-replay tests (no live webcam needed) proving ALL 12 pass:
+
+QA-01 Distance Invariance: Pinch at simulated 45 cm, 75 cm, and 110 cm triggers identically.
+
+QA-02 Aspect-Ratio Invariance: Identical circular pinch on 4:3 and 16:9 frames produces matching ratios.
+
+QA-03 Hysteresis Hover: 3 seconds of noise oscillating right across the pinch boundary fires at most once.
+
+QA-04 Wave + Retraction: Right wave followed by fast return-to-center fires 1 wave_right and 0 wave_left.
+
+QA-05 Talking With Hands: 60 seconds of expressive conversational gesturing triggers 0 unintended actions.
+
+QA-06 Pinch-Slide Volume: Smooth monotonic analog output capped at 15-20 Hz, deadband filters jitter, release fires 0 swipes.
+
+QA-07 Mid-Gesture Dropout: Abrupt 6-frame dropout flushes filters, runs release_all_held_inputs(), resets to Idle, and causes 0 re-entry spikes.
+
+QA-08 Multi-Person Background: Second person crossing/waving behind primary user steals 0 focus and triggers 0 actions.
+
+QA-09 Low-Light Noise Burst: Low-confidence jittery frames reject cleanly with 0 crashes or phantom clicks.
+
+QA-10 Out-of-Zone Reach: Reaching for a cup or resting hand outside the active box produces 0 triggers.
+
+QA-11 Short Fist vs. Sustained Mute: 250 ms fist resets to Idle; 1,000 ms fist triggers Mute once.
+
+QA-12 Fault & Resilience Suite: Duplicate timestamps, corrupt config file, missing/unplugged webcam, and forced bridge disconnect all recover or exit cleanly with 0 stuck keys and 0 leaked resources.
+
+Audit and eliminate ALL 18 real-world bugs before finishing:
+
+Legacy mediapipe.solutions import crash.
+
+Missing, truncated, wrong-MIME (.task returning HTML), or CORS-blocked model/WASM files.
+
+Windows Unicode/spaces path crash in MediaPipe C++ loader (model_asset_buffer fix).
+
+Python/OS/package wheel mismatch (Intel macOS wheel gap, pycaw on Python 3.9, OpenCV/NumPy mismatch).
+
+Non-monotonic or duplicate timestamps crashing inference.
+
+Double-mirroring or unmirrored inference inverting swipes/handedness.
+
+BGR passed directly to MediaPipe or swapped HUD colors.
+
+Aspect-ratio distortion on 16:9 webcams breaking pinch/circle math.
+
+Raw pixel thresholds failing at different sitting distances.
+
+Pinch chattering from missing hysteresis or cooldown.
+
+Hand-retraction double-fire immediately after a wave.
+
+Post-dropout velocity spike causing a phantom swipe on hand re-entry.
+
+Held key/button stuck down after tracking loss, crash, SIGINT, or bridge disconnect.
+
+Silent OS input failure (macOS missing Accessibility permission, Linux Wayland blocking X11 tools, unfocused music player).
+
+CPU/memory bloat (4K capture, num_hands = 2, unbounded history buffers, rendering hidden HUD when minimized, unclosed handles).
+
+Corrupt config crashing startup instead of safe fallback + clear warning.
+
+Webcam unplug/busy-device crashing instead of graceful pause, key release, and reconnect loop.
+
+Web GPU delegate crash or background tab throttling timers to ~1 FPS (GPU->CPU fallback + clear tab-visibility warning).
+
+7. EXECUTION WORKFLOW & AUTONOMOUS SELF-HEALING LOOP
+Build strictly across 5 phases (or if AUDIT AND FIX EXISTING PROJECT, inspect the full repo first and repair all gaps systematically):
+
+Phase 1: Preflight environment check, file scaffold, model downloader + verifier, camera pipeline, monotonic clock, and diagnostic HUD (zero OS actions yet).
+
+Phase 2: Normalization, One Euro Filter bank, dropout reset, feature extraction, 4-state machine, hysteresis, retraction filter, and live HUD indicators.
+
+Phase 3: Validated config/profile loader, clutch guard, OS/target adapters (+ secured bridge if Hybrid), OS permission preflight checks, and cleanup hooks.
+
+Phase 4: 5-second calibration wizard, safe practice sandbox, landmark fixture generator, and all 12 automated QA replay tests.
+
+Phase 5: Compact/tray UI mode, full lint/type/QA run, 18-bug audit, and complete README.md.
+
+SELF-HEALING BUG-FIX LOOP (REPEAT UNTIL 100% CLEAN):
+Whenever ANY error, warning, lint/type failure, or test failure appears:
+
+Reproduce it with a targeted failing test or minimal diagnostic check first.
+
+Trace the exact pipeline layer at fault (Config -> Capture -> Vision -> Normalizer -> Filter -> State Machine -> Clutch -> Dispatcher -> OS/Bridge Adapter -> Cleanup) — never guess, add band-aid sleeps, silence exceptions, or weaken guardrails.
+
+Apply the minimal permanent root-cause fix.
+
+Re-run linter, type-checker, startup/shutdown smoke check, and ALL 12 QA replay tests.
+
+Keep looping until EVERY runnable automated check exits with 0 errors.
+
+8. REQUIRED FINAL PROOF-OF-WORKING REPORT
+Do not stop until all phases and automated checks pass. Finish with an honest, concise report containing:
+
+Final directory tree created and confirmed.
+
+Exact terminal commands executed + real pass/fail output for lint, type check, smoke test, and all 12 QA tests.
+
+Short confirmation table showing how all 18 bugs were prevented or fixed.
+
+Exact copy-paste install + launch commands, required OS/browser permissions, and a quick 2-minute physical webcam checklist covering only the hardware checks I must test with my real hands and speakers.
+
+Honest note of any environment limitations that cannot be verified without physical hardware.
+
+Start now by confirming Section 0 and running the preflight environment check.
+
+
+Once you fill in those 5 lines at the top and paste this in, the AI has the full product design, exact gesture table, complete file map, strict anti-bloat rules, and automated bug-fixing loop all in one shot.
+AI done;t isiton to you so make sure tell t to make like detasile and everythgin and add them to readme fiel as well eapsle and complete no gap shoudlbe foudn pelase
+
+AI coding assistants usually ignore parts of long prompts for three reasons: they try to rush everything in one turn, they forget early rules halfway through a build, and they leave hidden stubs (TODO, pass, or thin READMEs) to save tokens.
+
+The upgraded master prompt below fixes all three by adding four hard enforcement locks:
+
+Zero-Placeholder / Anti-Laziness Contract (bans TODO, stubs, skipped files, or partial code).
+
+In-Repo Memory Anchor (BUILD_AUDIT.md) so the AI writes down every requirement inside your project folder and checks them off with proof instead of forgetting them.
+
+Mandatory Automated Gap Scan (forces the AI to search its own code for placeholders, missing files, dead imports, and skipped tests before it is allowed to finish).
+
+Full Zero-Gap README.md Specification listing 14 mandatory sections that must be written in full detail.
+
+Edit the 5 lines in Section 0, paste the entire block into your AI coding assistant, and let it run.
+
+Plaintext
+# ENFORCED MASTER ENGINEERING PROMPT: WEBCAM AIR-GESTURE CONTROLLER
+# (STRICT ZERO-GAP EXECUTION + COMPLETE README.MD + SELF-AUDITING BUILD)
+
+## 0. MY CONFIGURATION (EDIT THESE 5 LINES BEFORE RUNNING)
+- Execution Mode: [BUILD FROM SCRATCH / AUDIT AND FIX EXISTING PROJECT]
+- Target Stack: [Python Desktop App / JavaScript Browser App / Hybrid Browser-to-Desktop WebSocket Bridge]
+- Target OS & Architecture: [e.g., Windows 11 x86-64 / macOS 14+ Apple Silicon ARM64 / Linux X11 / Linux Wayland]
+- Runtime / Browser Version: [e.g., Python 3.12 (Windows pycaw requires 3.10-3.14) / Chrome & Edge]
+- Target Modes to Enable: [Music Control / Slide Decks / Browser Game / All Three]
+
+---
+
+## 1. STRICT OBEDIENCE & ZERO-GAP CONTRACT (READ BEFORE DOING ANYTHING)
+You are acting as a Principal Computer Vision, Signal Processing & Systems Engineer. Follow EVERY rule below literally. Do NOT summarize, abbreviate, skip features, or cut corners.
+
+MANDATORY EXECUTION LAWS:
+1. **ZERO PLACEHOLDERS OR STUBS:** Every single file, class, function, config key, test, and documentation section must be 100% implemented. You are STRICTLY FORBIDDEN from leaving `TODO`, `FIXME`, `TBD`, `...`, `pass`, `NotImplementedError`, empty catch blocks, mock-only adapters where real OS/browser adapters belong, or comments like "implement later" / "rest of code stays the same."
+2. **NO SILENT DROPS:** Do not quietly drop any gesture, mode, config option, UI element, QA test, bug check, or README section. If a feature truly cannot run on my OS (for example, `pycaw` on macOS), still implement clean OS branching and document it explicitly.
+3. **IN-REPO MEMORY ANCHOR (`BUILD_AUDIT.md`):** Before writing production code, create `BUILD_AUDIT.md` in the repo root listing every file in Section 4, every gesture in Section 3, all 12 QA tests, all 18 bug checks, and all 14 README sections as unchecked `[ ]` items. As you finish each phase, update `BUILD_AUDIT.md` to `[x]` ONLY AFTER verifying the file exists and passes tests.
+4. **NO FAKE SUCCESS:** Never weaken confidence thresholds, disable hysteresis, delete failing assertions, or hide errors just to get green checks. Never claim you tested a physical webcam, live speakers, or live GUI if your environment has no camera/display—clearly separate executed automated checks from manual hardware checks.
+5. **MODERN API ONLY:** NEVER use deprecated/removed `mediapipe.solutions` or `mp.solutions.hands` (removed in MediaPipe 0.10.31+).
+   - Python (`mediapipe>=1.5.0`): `mediapipe.tasks.BaseOptions`, `mediapipe.tasks.python.vision.HandLandmarker`, `HandLandmarkerOptions`, `RunningMode`, `HandLandmarksConnections`, `drawing_utils`, `drawing_styles`.
+   - Browser (`@mediapipe/tasks-vision@^1.5.0`): `FilesetResolver.forVisionTasks`, `HandLandmarker.createFromOptions`, `detectForVideo`.
+6. **100% LOCAL PRIVACY:** Process all camera frames strictly on-device. Never transmit video over a network, never call cloud APIs, and never save raw webcam video to disk. Debug/QA recordings may store anonymized numerical coordinates only.
+7. **NO BLOAT:** Do NOT add PyTorch, TensorFlow, YOLO, custom ML training, databases, user accounts, telemetry, 4K capture, Kalman filters, or root/admin requirements.
+
+---
+
+## 2. PRODUCT VISION (WHAT WE ARE BUILDING)
+Build a complete, reliable, ergonomic, 100% local **Webcam Air-Gesture Controller** where the user rests their elbow on their desk, raises one hand into a lower-center virtual active zone in front of a normal 480p/720p webcam, and controls three real-world modes in mid-air with zero accidental triggers while typing, drinking water, or talking:
+
+1. **Music Controller Mode:** Pinch-tap to Play/Pause, pinch-and-slide vertically to smoothly control system volume, wave right/left to skip Next/Previous track, and hold a closed fist to Mute/Unmute—working cleanly even when the media player is in the background.
+2. **Slide Deck Presenter Mode:** Swipe right/left for Next/Previous slides, point with a single index finger for a smooth on-screen laser pointer, and hold an open palm steady to pause/resume gesture control (clutch toggle).
+3. **Browser Game Controller Mode:** Smooth continuous horizontal steering inside the active box (with center dead zone), instant low-latency pinch-tap for Jump/Fire/Grab, and two-finger upward flick for Boost/Secondary action—with guaranteed key release on tracking loss.
+4. **Complete User Experience:**
+   - Guided 60-second first-run onboarding: camera + lighting + OS permission preflight check, 5-second personal hand calibration wizard (saved to config), and a built-in safe **Practice Sandbox** (mock music player + mock 3-slide deck).
+   - **Diagnostic HUD:** mirrored 21-point hand skeleton, lower-center active control zone box, live pinch meter with engage/release markers, radial hold progress ring, 3-color status badge (`Gray` = Sleeping, `Amber` = Arming, `Green` = Active), active mode name, and FPS counter.
+   - **Compact Pill / Headless Tray Mode:** non-intrusive background control with mode switcher and universal emergency pause/kill hotkey.
+
+---
+
+## 3. COMPLETE GESTURE-TO-ACTION SPECIFICATION
+All landmark indices follow MediaPipe's 21-point hand model (`0`=Wrist, `4`=Thumb_TIP, `8`=Index_TIP, `9`=Middle_MCP, `12`=Middle_TIP, `16`=Ring_TIP, `20`=Little_TIP). All distances MUST be aspect-ratio corrected (`x * width / height`) and divided by palm span (`Wrist 0` to `Middle_MCP 9`):
+
+| Mode | Gesture | Landmarks | Input Type | Mapped Action | Mandatory Guardrail / Tolerance |
+|---|---|---|---|---|---|
+| **Music** | Thumb-index pinch tap | `4` <-> `8` / palm (`0` to `9`) | Discrete edge | Play / Pause | Engage <= `0.28`, Release >= `0.38` (hysteresis); `120-180 ms` arming; `600 ms` cooldown |
+| **Music** | Pinch-and-hold vertical slide | Midpoint of `4` & `8` (Y-axis) | Continuous axis | System volume mixer | Lock out swipes while pinched; `2-3%` deadband; cap OS audio updates to `15-20 Hz` |
+| **Music** | Right / Left open-palm wave | `0` & `9` horizontal velocity | Dynamic swipe | Next / Previous track | Rolling `250-350 ms` window; horizontal travel >= `2.0x` vertical; `750-900 ms` opposite-direction retraction lockout |
+| **Music** | Closed fist held steady | `8, 12, 16, 20` curled | Sustained hold (`800 ms`) | Mute / Unmute | Radial progress ring; fist < `700 ms` resets cleanly to `Idle` |
+| **Slides** | Fast right / left swipe | `0` & `9` horizontal velocity | Dynamic swipe | Next / Previous slide | Horizontal travel >= `2.0x` vertical; `800 ms` cooldown + retraction lockout |
+| **Slides** | Single index point | `8` extended; `12, 16, 20` curled | Continuous 2D pointer | On-screen laser pointer | Heavier One Euro smoothing (`min_cutoff ~0.5 Hz`) |
+| **Slides** | Open palm held steady | `4, 8, 12, 16, 20` extended | Sustained hold (`1,000 ms`) | Toggle clutch (Sleep/Active) | Clear Gray/Amber/Green state badge + audio/visual confirmation |
+| **Game** | Horizontal palm position | `9` inside active box | Continuous axis | Steer / Move left-right | Normalized `0.0-1.0` across active box + neutral center dead zone |
+| **Game** | Quick thumb-index pinch | `4` <-> `8` / palm (`0` to `9`) | Low-latency edge | Jump / Fire / Grab | `0-40 ms` debounce; guaranteed key-up on tracking loss |
+| **Game** | Two-finger upward flick | `8` & `12` upward velocity | Dynamic burst | Boost / Secondary action | Upward velocity burst clearly above drift + short cooldown |
+
+---
+
+## 4. COMPLETE FILE MAP & DECOUPLED ARCHITECTURE
+Create every file cleanly with zero circular imports and strict separation of concerns.
+
+### If Python Desktop Stack (or Python Bridge Backend):
+- `README.md` — Complete, exhaustive project documentation (all 14 mandatory sections in Section 7).
+- `BUILD_AUDIT.md` — Live requirement, file, test, and bug-audit checklist updated across phases.
+- `requirements.txt` & `pyproject.toml` — Pinned dependencies (`mediapipe>=1.5.0`, `opencv-python`, `pyyaml`, OS media/input packages, linter/type-checker/pytest configs).
+- `models/hand_landmarker.task` — Local float16 model (~7.5 MB) fetched & SHA-256 verified by script.
+- `config/app_settings.yaml`, `config/smoothing.yaml`, `config/profiles/{music,slides,browser_game}.yaml` — All tunable parameters externalized, schema-validated, with safe fallback defaults.
+- `src/gesture_ctrl/main.py` — Entry point, preflight environment/permission checks, lifecycle startup, signal/`atexit`/crash cleanup.
+- `src/gesture_ctrl/config_loader.py` — Validation, safe fallback defaults, and calibration persistence.
+- `src/gesture_ctrl/core/types.py` — Immutable internal contracts: `FramePacket`, `HandObservation`, `FeatureVector`, `GestureEvent`.
+- `src/gesture_ctrl/core/clock.py` — Strictly monotonic millisecond clock (`time.monotonic_ns`) + rolling FPS tracker.
+- `src/gesture_ctrl/capture/camera_stream.py` — `640x480`/`1280x720` capture, single mirror-flip, `BGR->RGB` strictly for vision, disconnect detection & reconnect backoff.
+- `src/gesture_ctrl/vision/landmarker.py` — MediaPipe Tasks wrapper loading raw bytes via `model_asset_buffer` (prevents Windows Unicode/spaces path crashes) + clean context disposal.
+- `src/gesture_ctrl/vision/hand_selector.py` — Single-hand ownership lock (active-zone priority / largest palm span).
+- `src/gesture_ctrl/processing/normalizer.py` — Aspect-ratio correction + palm-span normalization.
+- `src/gesture_ctrl/processing/smoother.py` — Per-axis One Euro Filter bank + mandatory dropout state flush (>3-5 lost frames).
+- `src/gesture_ctrl/processing/feature_extractor.py` — Pinch ratio, finger extension states, palm velocities, active-zone containment.
+- `src/gesture_ctrl/gestures/detectors/static_poses.py` — Pinch, fist, open palm, index point classifiers.
+- `src/gesture_ctrl/gestures/detectors/dynamic_waves.py` — Rolling `250-350 ms` wave & upward-flick velocity detectors + retraction lockout.
+- `src/gesture_ctrl/gestures/state_machine.py` — `Idle -> Armed -> Triggered/Active -> Cooldown` + dual hysteresis + mutual exclusion.
+- `src/gesture_ctrl/gestures/clutch_guard.py` — Spatial active-zone gate + intentional clutch (hotkey, 1s open-palm wake, 15s idle sleep).
+- `src/gesture_ctrl/actions/dispatcher.py` — Routes `GestureEvent` records + guarantees `release_all_held_inputs()`.
+- `src/gesture_ctrl/actions/keyboard_adapter.py` — Focus-aware keyboard input with held-key tracking.
+- `src/gesture_ctrl/actions/media_adapter.py` — Unified OS media/volume interface.
+- `src/gesture_ctrl/actions/os_backends/{windows_audio,macos_media,linux_media}.py` — Windows Core Audio (`pycaw`, Python 3.10-3.14), macOS AppleScript (`osascript`) + Accessibility preflight, Linux MPRIS (`playerctl`) + Wayland-safe input (`uinput`/`evdev` guidance).
+- `src/gesture_ctrl/actions/ws_bridge_server.py` — (If Hybrid) `127.0.0.1`-only WebSocket server, `Origin` check, random per-launch token, strict named-action allowlist, 250 ms heartbeat / 300 ms dead-man switch.
+- `src/gesture_ctrl/ui/{overlay_renderer,tray_mode,calibration_wizard,practice_sandbox}.py` — Diagnostic HUD, compact/tray mode + kill hotkey, 5-second calibration wizard, safe practice sandbox.
+- `src/gesture_ctrl/utils/logging_setup.py` — Structured logging + optional anonymous numeric coordinate recorder.
+- `scripts/{download_model,record_dataset}.py` — Model fetcher/verifier and anonymous coordinate-only recorder.
+- `tests/{fixtures/,test_features.py,test_state_machine.py,test_dynamic_waves.py,test_resilience.py}` — All 12 deterministic offline QA scenarios.
+
+### If JavaScript Browser Stack (or Browser Side of Hybrid Bridge):
+- `README.md`, `BUILD_AUDIT.md`, `package.json`, `index.html`, `src/styles/main.css`
+- `public/models/hand_landmarker.task` & `public/wasm/` — Self-hosted same-origin binary assets (no CORS or SPA HTML fallback).
+- `src/app.js` & `src/workers/vision_worker.js` — HTTPS/localhost camera setup, `runningMode: "VIDEO"` with `requestAnimationFrame`/`requestVideoFrameCallback`, `currentTime !== lastVideoTime` dedupe, Web Worker with main-thread fallback, `GPU -> CPU` delegate fallback, tab-visibility warning.
+- `src/processing/{normalizer,one_euro_filter,feature_extractor,gesture_engine}.js`
+- `src/targets/{media_target,slides_target,game_target,ws_bridge_target}.js`
+- `src/ui/{hud_canvas,calibration_panel,practice_sandbox}.js`
+- `tests/` — All 12 automated offline QA replay tests.
+
+---
+
+## 5. EXACT MATH, RUNTIME & PLATFORM STANDARDS
+1. **Preflight Check First:** Verify OS, CPU architecture, and runtime versions before coding (`mediapipe` 1.5.0 wheels support Python 3.9-3.14 on Windows x86-64/ARM64, Linux glibc 2.28+ x86-64/ARM64, macOS 11.0+ ARM64—no Intel macOS wheel; Windows `pycaw` requires Python 3.10-3.14).
+2. **Running Mode & Monotonic Clock:** Python uses `RunningMode.VIDEO` or `RunningMode.LIVE_STREAM` (never `IMAGE`); Web uses `runningMode: "VIDEO"`. Enforce strictly increasing integer ms timestamps (`timestamp_ms > last_timestamp_ms`).
+3. **Confidence & Ownership:** Defaults `num_hands = 1`, `min_hand_detection_confidence = 0.65`, `min_hand_presence_confidence = 0.60`, `min_tracking_confidence = 0.55`.
+4. **Mirror & Color:** Mirror ONCE immediately after capture; run inference, handedness, swipe direction, and HUD in that exact same mirrored frame. Convert OpenCV `BGR->RGB` strictly for inference.
+5. **One Euro Filter & Dropout Reset:** Baseline `min_cutoff = 1.0 Hz` (~`0.5 Hz` pointer/volume, ~`1.6 Hz` games), `beta = 0.007` (config-tunable upward for fast waves), `d_cutoff = 1.0 Hz`. On >3-5 lost frames, IMMEDIATELY flush filter memory, clear velocity ring buffers, reset state machine to `Idle`, and run `release_all_held_inputs()`.
+6. **Ergonomics & Safety:** Lower-center `55-65%` active box; dual spatial + clutch gate; universal emergency pause/kill hotkey; guaranteed key-up cleanup on exit, `SIGINT`, exception, or camera/bridge disconnect.
+
+---
+
+## 6. MANDATORY 12 QA REPLAY TESTS & 18-BUG AUDIT
+Implement and execute deterministic offline tests (replaying numerical landmark fixtures with no live camera required) verifying ALL 12 pass:
+- **QA-01** Distance Invariance (45 cm, 75 cm, 110 cm identical pinch triggers).
+- **QA-02** Aspect-Ratio Invariance (4:3 vs. 16:9 identical pinch ratio).
+- **QA-03** Hysteresis Boundary Hover (3s jitter across pinch cutoff triggers at most once).
+- **QA-04** Wave + Retraction (right wave + fast return fires 1 `wave_right`, 0 `wave_left`).
+- **QA-05** Conversational Hand Talking (60s expressive gestures fire 0 actions).
+- **QA-06** Pinch-Slide Volume (monotonic analog updates capped at 15-20 Hz, deadband active, 0 release swipes).
+- **QA-07** Mid-Gesture Tracking Dropout (6-frame loss flushes filters, releases held inputs, resets to `Idle`, 0 re-entry spikes).
+- **QA-08** Multi-Person Background Walk (second person waving behind user triggers 0 actions).
+- **QA-09** Low-Light Noise Burst (low-confidence jitter rejected with 0 crashes/phantom triggers).
+- **QA-10** Out-of-Zone Reach (reaching for drink/keyboard outside active box fires 0 triggers).
+- **QA-11** Short Fist vs. Sustained Mute (250 ms fist -> `Idle`; 1,000 ms fist -> Mute once).
+- **QA-12** Resilience Suite (duplicate timestamps, corrupt config file, missing/unplugged webcam, and forced bridge disconnect all recover/exit cleanly with 0 stuck keys or leaks).
+
+Audit and eliminate ALL 18 bugs before finishing:
+1. Legacy `mediapipe.solutions` import crash.
+2. Missing/corrupt/wrong-MIME (`.task` returning HTML) or CORS-blocked assets.
+3. Windows Unicode/spaces path crash in MediaPipe C++ loader (`model_asset_buffer` fix).
+4. Python/OS/package wheel mismatch.
+5. Non-monotonic/duplicate timestamp crash.
+6. Double-mirroring or unmirrored inference inverting waves/handedness.
+7. `BGR` passed directly to MediaPipe or swapped HUD colors.
+8. 16:9 aspect-ratio geometry distortion.
+9. Raw pixel threshold failure across distances.
+10. Pinch chattering (missing hysteresis/cooldown).
+11. Hand retraction double-firing reverse swipe.
+12. Post-dropout velocity spike firing phantom swipe.
+13. Stuck held key after dropout, crash, `SIGINT`, or bridge disconnect.
+14. Silent OS input failure (macOS Accessibility, Linux Wayland X11 block, unfocused player).
+15. CPU/memory leak (4K capture, `num_hands = 2`, unbounded buffers, rendering hidden HUD, unclosed handles).
+16. Corrupt config crashing startup instead of safe fallback + warning.
+17. Webcam unplug/busy-device crash instead of pause + key release + reconnect loop.
+18. Web GPU delegate crash or background tab throttling timers to ~1 FPS.
+
+---
+
+## 7. MANDATORY COMPLETE `README.md` SPECIFICATION (ZERO GAPS ALLOWED)
+Write an exhaustive, clear, portfolio-grade `README.md` inside the repository containing ALL 14 sections below with complete detail—do NOT write a tiny placeholder README:
+1. **Project Overview & Key Features** (what it does, supported modes, 100% local privacy highlight).
+2. **System Architecture & Pipeline Diagram** (clean text/mermaid flow of `Capture -> Vision -> Normalizer -> One Euro Filter -> State Machine -> Clutch -> Dispatcher -> OS/Web Adapters` plus internal data contracts).
+3. **Complete Project File Map** (every folder and file in the repository with a 1-line explanation of its exact role).
+4. **Scope & Requirements: What Is Needed vs. What Is Not Needed** (exact hardware, webcam, CPU, OS, and software versions—and what bloat is intentionally excluded).
+5. **Complete Gesture Reference Table** (all Music, Slide Deck, and Browser Game gestures, landmarks used, hold times, cooldowns, and anti-jitter rules).
+6. **Exact Step-by-Step Installation & Setup** (virtual env / npm install, one-command model download + SHA-256 verify, HTTPS/same-origin notes for Web, and exact launch commands).
+7. **OS-Specific Permissions & Setup Guide** (dedicated step-by-step instructions for Windows Core Audio & camera privacy, macOS Camera + Accessibility permission + AppleScript, Linux X11/Wayland `playerctl` & `uinput`/`evdev` user groups, and Browser camera/PiP guidance).
+8. **First-Run Onboarding, Calibration & Practice Sandbox Guide** (how to use the 5-second calibration wizard, 3-color status badge meanings, clutch wake/sleep, emergency kill hotkey, and compact/tray mode).
+9. **Configuration & Tuning Guide** (every config file and parameter explained: confidence gates, active zone coordinates, One Euro Filter `min_cutoff`/`beta`/`d_cutoff`, pinch hysteresis, wave speed, deadband, and how to add a custom profile).
+10. **Hybrid WebSocket Bridge Security Model** (if applicable—or clear architecture note explaining loopback-only binding, origin/token auth, action allowlist, and dead-man switch).
+11. **Privacy, Safety & Data Guarantee** (on-device processing guarantee, zero raw video storage, anonymous coordinate-only QA recording, stuck-key protection).
+12. **Automated QA Test Suite & How to Run Verification** (exact command to run all 12 QA replay tests + table explaining what each QA-01 to QA-12 verifies + how to record custom fixtures).
+13. **Complete Troubleshooting & Failure-Mode Matrix** (all common symptoms, root causes, quick diagnostic checks, and exact fixes—covering every item from the 18-bug audit).
+14. **Packaging, Distribution & Performance Benchmarks** (how to package/deploy for end users + reproducible benchmark table template for FPS, end-to-end latency, CPU %, and 5-minute false-positive test).
+
+---
+
+## 8. PHASED EXECUTION, SELF-HEALING LOOP & FINAL GAP SCAN
+Execute strictly phase-by-phase, updating `BUILD_AUDIT.md` after each phase:
+- **Phase 1:** Preflight check, `BUILD_AUDIT.md`, full directory scaffold, model fetcher/verifier, camera stream, monotonic clock, and diagnostic HUD.
+- **Phase 2:** Normalizer, One Euro Filter bank, dropout reset, feature extractor, 4-state machine, hysteresis, retraction filter, and live HUD indicators.
+- **Phase 3:** Validated config/profile loader, clutch guard, OS/app adapters (+ secured bridge if Hybrid), OS permission preflight checks, and guaranteed cleanup hooks.
+- **Phase 4:** 5-second calibration wizard, practice sandbox, landmark fixture generator, and all 12 automated QA replay tests.
+- **Phase 5:** Compact/tray mode, complete 14-section `README.md`, full 18-bug audit, and mandatory Final Gap Scan below.
+
+**SELF-HEALING BUG-FIX LOOP (REPEAT UNTIL 0 ERRORS):**
+Whenever ANY test, lint, type check, or runtime check fails:
+1. Reproduce with a failing test/check first.
+2. Trace the exact pipeline layer at fault (`Config -> Capture -> Vision -> Normalizer -> Filter -> State Machine -> Clutch -> Dispatcher -> OS/Bridge Adapter -> Cleanup`).
+3. Apply the minimal permanent root-cause fix without weakening guardrails.
+4. Re-run linter, type check, smoke test, and ALL 12 QA tests until 0 errors remain.
+
+**MANDATORY FINAL GAP SCAN (RUN BEFORE FINISHING — DO NOT SKIP):**
+Before your final response, run automated searches across the entire repo and verify:
+- Zero occurrences of `TODO`, `FIXME`, `TBD`, `NotImplementedError`, `placeholder`, `mp.solutions`, or `mediapipe.solutions`.
+- Every single file listed in `BUILD_AUDIT.md` exists, is non-empty, and is wired into the app (no orphan dead files).
+- Every single checkbox in `BUILD_AUDIT.md` is `[x]`.
+- `README.md` contains all 14 sections in full detail with exact working commands matching the actual repo filenames.
+- Linter, type-checker, startup/shutdown smoke check, and ALL 12 QA tests pass with 0 errors.
+
+---
+
+## 9. REQUIRED FINAL PROOF REPORT
+Finish ONLY when the Final Gap Scan is 100% clean, and report:
+1. Actual directory tree created.
+2. Exact terminal commands run + real outputs for: Gap Scan (`TODO`/`solutions` search), linter, type-checker, smoke test, and all 12 QA tests.
+3. Confirmation that `BUILD_AUDIT.md` has 0 unchecked items and `README.md` includes all 14 complete sections.
+4. Copy-paste install + launch commands and a short 2-minute physical webcam test checklist for my hands and speakers.
+
+Begin now by verifying Section 0, running the preflight environment check, and creating `BUILD_AUDIT.md`.
+Anti-Skip Enforcement Follow-Up (Keep Handy)
+If your AI assistant ever stops halfway, skips a file, or writes a short README.md, paste this exact 4-line command to force it back on track immediately:
+
+Plaintext
+STOP AND AUDIT AGAINST BUILD_AUDIT.md:
+1. Run a repo-wide search for TODO, FIXME, pass, NotImplementedError, placeholder, and mediapipe.solutions.
+2. Check every file in Section 4, every test in QA-01 to QA-12, every item in the 18-bug audit, and all 14 mandatory sections of README.md.
+3. Implement every single missing detail completely, re-run all tests until 100% pass, update BUILD_AUDIT.md, and show me the exact command outputs proving zero gaps remain.
+desgin an interface how that shouldlooke like porfessional epalse
+
+Here is a professional dark-mode desktop interface design for the AirGesture Controller, incorporating the mirrored hand-landmark HUD, lower-center active zone, hysteresis pinch meter, live state machine, gesture reference, and clutch safety controls.
+
+, AI generated
+protm for Ai to make detaisle and amke sure that live cemar detection too epasle and as well make a kotlin app too epasle
+
+Edit the 6 lines in Section 0 below and paste the entire block into your AI coding assistant. It instructs the AI to build both the desktop/web controller and a native Kotlin Android app (or Kotlin standalone), with real-time live camera detection, the exact dark-mode HUD interface we designed, zero-gap enforcement, automated QA tests, 22 bug audits, and a complete 14-section README.md.
+
+Plaintext
+# ULTIMATE MASTER PROMPT: AIRGESTURE CONTROLLER (LIVE CAMERA + KOTLIN ANDROID APP + DESKTOP/WEB)
+# (ZERO-GAP EXECUTION + PROFESSIONAL DARK HUD UI + AUTOMATED QA + 22-BUG SELF-HEALING LOOP)
+
+## 0. MY CONFIGURATION (EDIT THESE 6 LINES BEFORE RUNNING)
+- Build Scope: [BOTH: Desktop/Web App + Kotlin Android App / Kotlin Android App Only / Python Desktop + Kotlin Android]
+- Desktop/Web Stack (if included): [Python Desktop (MediaPipe 1.5.0) / JavaScript Web (@mediapipe/tasks-vision 1.5.0) / None]
+- Desktop OS & Version (if included): [e.g., Windows 11 x86-64, Python 3.12 / macOS Apple Silicon / Linux Wayland]
+- Android Target (Kotlin): [Kotlin + Jetpack Compose + CameraX + Material 3, minSdk 26 (Android 8.0+), targetSdk 35]
+- Modes to Implement: [Music Control + Slide Decks + Built-in/Browser Game (All Three)]
+- Remote Companion Mode: [Enable Optional Local Wi-Fi/USB WebSocket Remote (Android controls PC Slides/Music) / On-Device Only]
+
+---
+
+## 1. STRICT OBEDIENCE & ZERO-GAP CONTRACT (DO NOT SKIP ANY ITEM)
+Act as a Principal Computer Vision, Android (Kotlin/Compose), and Systems Engineer. Follow every single requirement below literally.
+
+NON-NEGOTIABLE RULES:
+1. **ZERO PLACEHOLDERS OR STUBS:** Implement 100% of every file, class, UI screen, camera analyzer, gesture detector, OS/Android action adapter, unit/replay test, and README section. STRICTLY FORBIDDEN: `TODO`, `FIXME`, `TBD`, `...`, `pass`, `NotImplementedError`, `TODO("Not yet implemented")`, empty `catch` blocks, fake camera mocks where real live camera detection belongs, or comments like "add the rest here."
+2. **IN-REPO MEMORY ANCHOR (`BUILD_AUDIT.md`):** Before writing production code, create `BUILD_AUDIT.md` in the root folder listing every module/file, every UI element, every gesture, all 12 QA tests, all 22 bug checks, and all 14 README sections as `[ ]`. Mark an item `[x]` ONLY AFTER the code is written, wired in, and verified.
+3. **MODERN MEDIAPIPE TASKS API ONLY (ZERO LEGACY APIS):**
+   - **Android Kotlin:** `com.google.mediapipe:tasks-vision:1.4.0` (`BaseOptions`, `Delegate`, `HandLandmarker`, `HandLandmarker.HandLandmarkerOptions`, `RunningMode.LIVE_STREAM`, `BitmapImageBuilder`). NEVER use legacy Android MediaPipe Solutions.
+   - **Python (if included):** `mediapipe>=1.5.0` (`mediapipe.tasks.BaseOptions`, `mediapipe.tasks.python.vision.HandLandmarker`, `HandLandmarkerOptions`, `RunningMode`, `HandLandmarksConnections`). NEVER use deprecated/removed `mediapipe.solutions`.
+   - **Web (if included):** `@mediapipe/tasks-vision@^1.5.0` (`FilesetResolver.forVisionTasks`, `HandLandmarker.createFromOptions`, `detectForVideo`).
+4. **REAL LIVE CAMERA DETECTION (MANDATORY):**
+   - **Kotlin Android:** Live real-time front/rear camera stream using **CameraX** (`PreviewView` + `ImageAnalysis` with `STRATEGY_KEEP_ONLY_LATEST` and `OUTPUT_IMAGE_FORMAT_RGBA_8888`) feeding `HandLandmarker.detectAsync(mpImage, monotonicTimestampMs)` in `RunningMode.LIVE_STREAM`, with proper rotation + front-camera horizontal mirroring and guaranteed `imageProxy.close()` in a `finally` block.
+   - **Desktop/Web (if included):** Live mirrored webcam capture (`640x480` or `1280x720`, 30/60 FPS) with monotonic millisecond timestamps, real-time 21-point hand landmark inference, disconnect detection, and auto-reconnect.
+5. **100% ON-DEVICE PRIVACY:** Process all camera frames strictly locally on the device. Never upload video frames, never call cloud APIs, and never save raw camera video to disk.
+6. **HONEST VERIFICATION:** Separate automated checks you actually executed (`gradle test`, `pytest`, lint, static gap scan) from physical hardware checks (real phone/webcam camera lighting and real audio) that I will verify manually.
+
+---
+
+## 2. EXACT PROFESSIONAL UI DESIGN SPECIFICATION (IMPLEMENT THIS VISUAL LAYOUT)
+Build the interface across both Desktop/Web and the Kotlin Android app (responsive portrait + landscape/tablet layout in Jetpack Compose) to match this exact professional dark-mode aesthetic:
+- **Theme:** Minimalist obsidian-slate dark theme (`#0B1018` canvas, `#121926` cards, crisp `1dp/1px` `#223047` borders), **cyan (`#22D3EE`)** for the 21-point hand skeleton, and **emerald green (`#10B981`)** / **amber (`#F59E0B`)** / **slate gray (`#64748B`)** for state feedback.
+- **Top Control Bar:**
+  - App brand mark + title: **AirGesture Controller**
+  - Segmented Mode Switcher: **Music** | **Slides** | **Game**
+  - Live 3-Color Status Pill: **SLEEPING** (Gray) / **ARMING** (Amber) / **ACTIVE** (Emerald Green)
+  - Live Telemetry Readout: **FPS** (e.g., `30 FPS`) + **Inference Latency** (e.g., `18 ms`)
+  - Privacy Badge: **100% Local**
+  - Utility Buttons: **Calibrate** (5-sec wizard), **Sandbox** (safe mock music/slides tester), **Mini Mode** (compact pill / Android Picture-in-Picture)
+- **Main Live Camera Stage (Left ~65% on Desktop/Tablet, Top Stage on Portrait Phone):**
+  - Live mirrored camera feed with **glowing cyan 21-point MediaPipe hand skeleton** (`Wrist 0` through `Little_TIP 20`).
+  - **Lower-center dashed rounded rectangle** labeled **ACTIVE ZONE** (ergonomic desk/armrest framing; glows emerald when the hand is inside, subtle slate when empty).
+  - **Radial hold-progress ring** rendered around the palm center (`Middle_MCP 9`) during sustained holds (Mute / Clutch wake).
+  - **Vertical Pinch Meter gauge** docked on the right edge of the video (`0.0` to `1.0`) showing the live normalized pinch ratio bar plus labeled tick marks for **Release (0.38)** and **Engage (0.28)** (dynamically updated after calibration).
+  - Bottom camera status strip showing active camera info (e.g., `Front Camera 640x480 @ 30 FPS`), hand handedness (`Right Hand` / `Left Hand`), and `In Active Zone` status indicator.
+- **Right Control Panel (Right ~35% on Desktop/Tablet, Scrollable Cards Below on Portrait Phone):**
+  1. **State Machine Card:** Visual 4-node progression `IDLE -> ARMED -> ACTIVE -> COOLDOWN` with the current node illuminated, plus a live smooth **Volume %** slider (in Music mode), **Slide # / Laser status** (in Slides mode), or **Steer Axis + Score** (in Game mode).
+  2. **Active Mode Gestures Card:** Clean icon + label rows for the active mode (highlights the row briefly whenever that gesture triggers).
+  3. **Clutch & Safety Card:** Toggle switches for **Active Zone Gate** and **Open-Palm Clutch**, front/rear camera toggle (on Android), and a subtle red-outlined **Pause / Kill Switch** button (`Ctrl+Shift+P` on desktop / quick tap on Android).
+
+---
+
+## 3. COMPLETE GESTURE-TO-ACTION SPECIFICATION (IDENTICAL MATH ON KOTLIN & DESKTOP/WEB)
+Use MediaPipe's 21 landmarks (`0`=Wrist, `4`=Thumb_TIP, `8`=Index_TIP, `9`=Middle_MCP, `12`=Middle_TIP, `16`=Ring_TIP, `20`=Little_TIP). Correct `x` for aspect ratio (`x * width / height`) and divide every pinch/spread measurement by palm span (`Wrist 0` to `Middle_MCP 9`):
+
+| Mode | Gesture | Landmarks | Input Type | Mapped Action | Mandatory Guardrail / Tolerance |
+|---|---|---|---|---|---|
+| **Music** | Thumb-index pinch tap | `4` <-> `8` / palm (`0` to `9`) | Discrete edge | Play / Pause | Engage <= `0.28`, Release >= `0.38` (hysteresis); `120-180 ms` arming; `600 ms` cooldown |
+| **Music** | Pinch-and-hold vertical slide | Midpoint of `4` & `8` (Y-axis) | Continuous axis | System / Media volume | Lock out swipes while pinched; `2-3%` deadband; cap OS audio updates to `15-20 Hz` |
+| **Music** | Right / Left open-palm wave | `0` & `9` horizontal velocity | Dynamic swipe | Next / Previous track | Rolling `250-350 ms` window; horizontal travel >= `2.0x` vertical; `750-900 ms` opposite-direction retraction lockout |
+| **Music** | Closed fist held steady | `8, 12, 16, 20` curled | Sustained hold (`800 ms`) | Mute / Unmute | Radial hold progress ring; fist < `700 ms` resets cleanly to `Idle` |
+| **Slides** | Fast right / left swipe | `0` & `9` horizontal velocity | Dynamic swipe | Next / Previous slide | Horizontal travel >= `2.0x` vertical; `800 ms` cooldown + retraction lockout |
+| **Slides** | Single index point | `8` extended; `12, 16, 20` curled | Continuous 2D pointer | On-screen laser pointer | Stronger One Euro smoothing (`min_cutoff ~0.5 Hz`) |
+| **Slides** | Open palm held steady | `4, 8, 12, 16, 20` extended | Sustained hold (`1,000 ms`) | Toggle clutch (Sleep/Active) | Clear Gray/Amber/Green state badge + subtle haptic/audio cue |
+| **Game** | Horizontal palm position | `9` inside active box | Continuous axis | Steer / Move left-right | Normalized `0.0-1.0` across active box + neutral center dead zone |
+| **Game** | Quick thumb-index pinch | `4` <-> `8` / palm (`0` to `9`) | Low-latency edge | Jump / Fire / Grab | `0-40 ms` debounce; guaranteed release on tracking loss |
+| **Game** | Two-finger upward flick | `8` & `12` upward velocity | Dynamic burst | Boost / Secondary action | Upward speed burst clearly above baseline drift + short cooldown |
+
+---
+
+## 4. COMPLETE PROJECT FILE MAP
+
+### Part A: Native Kotlin Android App (`android-app/`)
+```text
+android-app/
+├── settings.gradle.kts
+├── build.gradle.kts
+├── app/
+│   ├── build.gradle.kts                     # Kotlin, Compose BOM, CameraX, MediaPipe tasks-vision:1.4.0, DataStore, noCompress("task")
+│   └── src/
+│       ├── main/
+│       │   ├── AndroidManifest.xml          # CAMERA permission, optional PiP support, hardware camera feature optional=false
+│       │   ├── assets/
+│       │   │   └── hand_landmarker.task     # Local float16 model (~7.5 MB), uncompressed in APK, plus Gradle download task
+│       │   └── java/com/airgesture/controller/
+│       │       ├── MainActivity.kt          # Compose host, runtime camera permission flow, PiP Mini Mode, lifecycle cleanup
+│       │       ├── core/
+│       │       │   ├── Models.kt            # Immutable FrameMeta, HandObservation, FeatureVector, GestureEvent, AppMode, EngineState
+│       │       │   ├── MonotonicClock.kt    # Strictly increasing ms clock (SystemClock.uptimeMillis() monotonic guard) + FPS/latency tracker
+│       │       │   └── ConfigRepository.kt  # Jetpack DataStore persistence for thresholds, calibration, smoothing, clutch, active zone
+│       │       ├── camera/
+│       │       │   ├── CameraPipeline.kt    # CameraX Preview + ImageAnalysis (KEEP_ONLY_LATEST, RGBA_8888), rotation + front-cam mirror, safe close()
+│       │       │   └── FrameConverter.kt    # Fast reusable bitmap rotation/mirroring without per-frame OOM allocations
+│       │       ├── vision/
+│       │       │   ├── HandLandmarkerEngine.kt  # MediaPipe LIVE_STREAM wrapper, GPU->CPU delegate fallback, result/error listeners, close()
+│       │       │   └── HandOwnerSelector.kt     # Single-hand ownership lock (active-zone priority / largest palm span)
+│       │       ├── processing/
+│       │       │   ├── LandmarkNormalizer.kt    # Aspect-ratio correction + Wrist(0)-Middle_MCP(9) palm scaling
+│       │       │   ├── OneEuroFilter.kt         # Pure Kotlin One Euro Filter bank + mandatory >3-5 frame dropout reset
+│       │       │   └── FeatureExtractor.kt      # Pinch ratio, finger extension states, palm velocities, active-zone containment
+│       │       ├── gestures/
+│       │       │   ├── StaticPoseDetector.kt    # Pinch, fist, open palm, index point classifiers
+│       │       │   ├── DynamicWaveDetector.kt   # Rolling 250-350 ms wave & upward-flick velocity detectors + retraction lockout
+│       │       │   ├── GestureStateMachine.kt   # Idle -> Armed -> Active/Triggered -> Cooldown + hysteresis + mutual exclusion
+│       │       │   └── ClutchGuard.kt           # Active-zone + open-palm/toggle clutch + 15s idle auto-sleep
+│       │       ├── actions/
+│       │       │   ├── ActionDispatcher.kt      # Routes GestureEvents to active mode target + releaseAllHeldInputs()
+│       │       │   ├── AndroidMediaController.kt # AudioManager dispatchMediaKeyEvent (Play/Pause/Next/Prev) + STREAM_MUSIC volume/mute
+│       │       │   ├── SlideDeckController.kt   # Built-in Compose slide presenter + laser pointer coordinates (and optional remote emit)
+│       │       │   ├── AirGameController.kt     # Built-in playable 60 FPS Compose canvas mini-game driven by steer/pinch/flick
+│       │       │   └── RemoteBridgeClient.kt    # (If enabled) Token-authenticated WebSocket client to PC bridge with 250ms heartbeat
+│       │       └── ui/
+│       │           ├── theme/Theme.kt           # Obsidian-slate, cyan, emerald, amber design tokens
+│       │           ├── MainViewModel.kt         # StateFlow orchestrating camera, engine, calibration, sandbox, and actions
+│       │           ├── MainScreen.kt            # Responsive dark-mode HUD matching Section 2 exactly
+│       │           ├── components/
+│       │           │   ├── TopControlBar.kt     # Title, Music/Slides/Game tabs, ACTIVE pill, FPS/ms, 100% Local, Calibrate/Sandbox/Mini
+│       │           │   ├── CameraHudOverlay.kt  # Compose Canvas: glowing cyan 21-point skeleton, ACTIVE ZONE box, radial hold ring
+│       │           │   ├── PinchMeterGauge.kt   # Vertical 0.0-1.0 live gauge with Release (0.38) and Engage (0.28) tick markers
+│       │           │   ├── StateMachineCard.kt  # IDLE -> ARMED -> ACTIVE -> COOLDOWN stepper + live volume/mode readout
+│       │           │   ├── GestureListCard.kt   # Active mode gesture rows with trigger flash highlight
+│       │           │   └── ClutchSafetyCard.kt  # Active Zone Gate toggle, Open-Palm Clutch toggle, Camera flip, Pause button
+│       │           ├── CalibrationDialog.kt     # Guided 5-second resting/open/pinch/wave calibration saved to DataStore
+│       │           └── PracticeSandboxScreen.kt # Safe built-in mock music player + mock 3-slide deck + mini-game tester
+│       └── test/java/com/airgesture/controller/ # Pure JVM JUnit5/JUnit4 offline replay tests covering ALL QA-01 to QA-12 (zero emulator needed)
+│           ├── fixtures/LandmarkFixtures.kt
+│           ├── FeaturesAndNormalizerTest.kt
+│           ├── StateMachineAndHysteresisTest.kt
+│           ├── DynamicWavesAndRetractionTest.kt
+│           └── ResilienceAndDropoutTest.kt
+Part B: Desktop / Web App (Include if Build Scope includes Desktop/Web)
+Mirror the exact same modular layers (models/, config/, core/, capture/, vision/, processing/, gestures/, actions/, ui/, scripts/, tests/):
+
+Python Desktop (desktop-python/): mediapipe>=1.5.0 loaded via model_asset_buffer (prevents Windows Unicode path crashes), RunningMode.VIDEO/LIVE_STREAM, OpenCV BGR->RGB, Windows Core Audio (pycaw, Python 3.10-3.14), macOS AppleScript (osascript) + Accessibility preflight, Linux MPRIS (playerctl) + Wayland-safe uinput/evdev, optional 127.0.0.1-only WebSocket bridge with Origin/token auth and 300 ms dead-man switch, plus dark HUD matching Section 2.
+
+Web App (web-app/): @mediapipe/tasks-vision@^1.5.0, self-hosted same-origin .task + .wasm files, runningMode: "VIDEO" + requestAnimationFrame dedupe, Web Worker with main-thread fallback, GPU -> CPU delegate fallback, plus dark HUD matching Section 2.
+
+Root files: README.md (all 14 mandatory sections below) and BUILD_AUDIT.md.
+
+5. EXACT LIVE CAMERA, MATH & PLATFORM STANDARDS
+Android Kotlin Live Camera Rules (Critical):
+
+aaptOptions { noCompress += "task" } / androidResources { noCompress += "task" } MUST be set in app/build.gradle.kts so hand_landmarker.task is never compressed inside the APK.
+
+Always configure CameraX ImageAnalysis with STRATEGY_KEEP_ONLY_LATEST and OUTPUT_IMAGE_FORMAT_RGBA_8888, rotate by imageProxy.imageInfo.rotationDegrees, mirror horizontally when using the front camera, reuse frame bitmaps to avoid GC stutter, and ALWAYS call imageProxy.close() inside finally.
+
+Try Delegate.GPU first in HandLandmarkerEngine; catch initialization errors and seamlessly fall back to Delegate.CPU (prevents emulator/driver crashes).
+
+Release HandLandmarker and unbind CameraX cleanly on pause/destroy; support Picture-in-Picture (Mini Mode) when the user minimizes the app.
+
+Use AudioManager.dispatchMediaKeyEvent (ACTION_DOWN + ACTION_UP) for background Play/Pause/Next/Previous and AudioManager.setStreamVolume(STREAM_MUSIC, ...) capped at 15-20 Hz with a 2-3% deadband.
+
+Core Signal & State-Machine Math (Shared Across All Targets):
+
+Confidence defaults: numHands = 1, detection 0.65, presence 0.60, tracking 0.55.
+
+Mirror ONCE at capture; keep inference, handedness, swipe velocity sign, and HUD drawing in the exact same mirrored frame.
+
+One Euro Filter baseline: min_cutoff = 1.0 Hz (~0.5 Hz pointer/volume, ~1.6 Hz games), beta = 0.007 (config-tunable), d_cutoff = 1.0 Hz.
+
+Dropout Reset: if hand tracking drops for > 3-5 consecutive frames, IMMEDIATELY flush all filter states, clear velocity buffers, reset the state machine to Idle, and run releaseAllHeldInputs().
+
+Hysteresis & Anti-Retraction: pinch engage <= 0.28, release >= 0.38; arming 120-180 ms (toggles), 800-1000 ms (Mute/Clutch), 0-40 ms (games); cooldown 500-700 ms (toggles), 750-900 ms (waves + opposite-direction retraction lockout).
+
+6. MANDATORY 12 AUTOMATED QA TESTS & 22-BUG SELF-HEALING AUDIT
+Implement and execute deterministic offline coordinate-replay tests (pure JVM JUnit for Kotlin + pytest/Vitest for Desktop/Web — no physical camera required) proving ALL 12 pass:
+
+QA-01 Distance Invariance (45 cm, 75 cm, 110 cm identical pinch triggers).
+
+QA-02 Aspect-Ratio Invariance (portrait 9:16, 4:3, and 16:9 frames produce identical pinch ratios).
+
+QA-03 Hysteresis Boundary Hover (3s jitter across pinch threshold fires at most once).
+
+QA-04 Wave + Retraction (right wave + fast return-to-center fires 1 wave_right, 0 wave_left).
+
+QA-05 Talking With Hands (60s expressive gestures fire 0 actions).
+
+QA-06 Pinch-Slide Volume (monotonic analog updates capped at 15-20 Hz, deadband active, 0 release swipes).
+
+QA-07 Mid-Gesture Tracking Dropout (6-frame loss flushes filters, runs releaseAllHeldInputs(), resets to Idle, 0 re-entry spikes).
+
+QA-08 Multi-Person Background Walk (second person waving behind user steals 0 focus and triggers 0 actions).
+
+QA-09 Low-Light Noise Burst (low-confidence jittery frames reject cleanly with 0 crashes/phantom triggers).
+
+QA-10 Out-of-Zone Reach (reaching outside active box triggers 0 actions).
+
+QA-11 Short Fist vs. Sustained Mute (250 ms fist -> Idle; 1,000 ms fist -> Mute once).
+
+QA-12 Fault & Resilience Suite (duplicate timestamps, corrupt config/DataStore, camera permission denied/camera busy, and forced disconnect all recover cleanly with 0 stuck keys or leaks).
+
+Audit and eliminate ALL 22 bugs before finishing:
+
+Legacy mediapipe.solutions import crash.
+
+Missing/corrupted/wrong-MIME or CORS-blocked .task/.wasm files.
+
+Android APK compressing hand_landmarker.task (missing noCompress += "task").
+
+Android CameraX ImageProxy not closed in finally (stalling live camera after 2-3 frames).
+
+Android camera rotation or front-camera mirror mismatch causing sideways/inverted landmarks on portrait vs. landscape phones.
+
+Android Delegate.GPU crash on unsupported GPUs/emulators without automatic Delegate.CPU fallback.
+
+Per-frame Bitmap allocation OOM/GC stutter in Kotlin ImageAnalysis.
+
+Windows Unicode/spaces path crash in MediaPipe C++ loader (fixed via model_asset_buffer).
+
+Python/OS/wheel mismatch (e.g., Intel macOS gap, pycaw on Python 3.9).
+
+Non-monotonic or duplicate timestamps throwing MediaPipe inference exceptions.
+
+Double-mirroring or unmirrored inference inverting left/right swipes and handedness.
+
+OpenCV BGR passed directly to MediaPipe or swapped HUD preview colors.
+
+Aspect-ratio distortion across portrait/landscape/16:9 cameras breaking pinch math.
+
+Raw pixel thresholds breaking across sitting distances.
+
+Pinch chattering from missing hysteresis or cooldown.
+
+Hand retraction immediately firing reverse swipe after a wave.
+
+Post-dropout velocity spike causing a phantom swipe on hand re-entry.
+
+Held key/input remaining stuck down after tracking loss, crash, SIGINT, or disconnect.
+
+Silent OS input failure (macOS Accessibility permission, Linux Wayland X11 block, Android camera permission denied).
+
+CPU/battery/memory bloat (4K capture, num_hands = 2, unbounded history buffers, unclosed HandLandmarker on lifecycle destroy).
+
+Corrupt config crashing startup instead of safe fallback + clear user warning.
+
+Web background tab throttling timers to ~1 FPS or GPU delegate crash.
+
+7. MANDATORY COMPLETE README.md (ALL 14 SECTIONS REQUIRED — ZERO GAPS)
+Write a complete, detailed, copy-paste-ready README.md containing ALL 14 sections in full:
+
+Project Overview & Key Features (Desktop/Web + Kotlin Android App, live camera detection, 100% on-device privacy).
+
+System Architecture & Pipeline Diagram (clear flow diagram of Camera -> HandLandmarker -> Normalizer -> One Euro Filter -> State Machine -> Clutch -> Dispatcher -> Android/OS Adapters + internal data contracts).
+
+Complete Repository File Map (every folder and file across Android Kotlin and Desktop/Web with a 1-line role description).
+
+Scope & Requirements: What Is Needed vs. What Is Not Needed (Android SDK/JDK/Gradle versions, Python/Browser versions, webcam specs, and excluded bloat).
+
+UI & Visual Design Guide (explaining the dark HUD, 21-point cyan skeleton, lower-center Active Zone, Pinch Meter with Engage/Release ticks, 4-stage State Machine card, Clutch toggles, and Mini/PiP Mode).
+
+Complete Gesture Reference Table (all Music, Slide Deck, and Game gestures, landmarks, holds, cooldowns, and guardrails).
+
+Kotlin Android App Setup & Build Guide (Android Studio / Gradle commands, automatic model asset download into app/src/main/assets/hand_landmarker.task, running on a physical Android phone via USB debugging, and APK build command).
+
+Desktop / Web Setup & OS Permissions Guide (Windows Core Audio & Camera Privacy, macOS Camera + Accessibility + AppleScript, Linux X11/Wayland playerctl & uinput/evdev, Browser HTTPS/same-origin).
+
+First-Run Onboarding, 5-Second Calibration & Practice Sandbox Guide (using the calibration wizard, 3-color status badge, clutch wake/sleep, and kill switch).
+
+Configuration & Tuning Reference (every DataStore/YAML/JSON parameter: confidence gates, active zone, One Euro Filter min_cutoff/beta/d_cutoff, pinch hysteresis, wave speed, deadband).
+
+Optional Local Remote Bridge Security Model (loopback/LAN pairing token, Origin check, explicit named-action allowlist, 300 ms dead-man switch).
+
+Privacy, Safety & Data Guarantee (zero cloud uploads, zero raw video saving, anonymous coordinate-only QA fixtures, stuck-key protection).
+
+Automated QA Test Suite & Verification Commands (exact commands to run ./gradlew test and pytest/npm test for all 12 QA scenarios).
+
+Complete Troubleshooting & Failure-Mode Matrix + Packaging/Benchmarks (covering all 22 bugs, Android Studio/CameraX fixes, release APK/desktop packaging, and reproducible benchmark template).
+
+8. PHASED BUILD, SELF-HEALING LOOP & FINAL GAP SCAN
+Execute strictly phase-by-phase, updating BUILD_AUDIT.md after every phase:
+
+Phase 1: Preflight check, BUILD_AUDIT.md, full directory scaffold, model download/verify script (+ Gradle asset task for Android), live camera capture pipelines (CameraX + Desktop/Web), monotonic clock, and live 21-point HUD skeleton.
+
+Phase 2: Aspect/palm normalizer, One Euro Filter bank + dropout reset, feature extractor, 4-state machine, hysteresis, retraction filter, and Pinch Meter / State Machine UI cards.
+
+Phase 3: Config/DataStore loader, clutch guard, Android AudioManager/Slide/Game controllers, Desktop/Web OS adapters (+ secured remote bridge if enabled), permission preflight checks, and cleanup hooks.
+
+Phase 4: 5-second calibration wizard, Practice Sandbox (mock music + 3-slide deck + playable gesture mini-game), and all 12 automated offline QA replay tests (JUnit for Kotlin + pytest/Vitest for Desktop/Web).
+
+Phase 5: Mini Mode / Android PiP, complete 14-section README.md, 22-bug audit, and mandatory Final Gap Scan below.
+
+SELF-HEALING BUG-FIX LOOP (REPEAT UNTIL 0 ERRORS):
+Whenever ANY compile error, Gradle/pip/npm issue, lint error, or test failure occurs:
+
+Reproduce with a failing test or exact compiler/diagnostic command first.
+
+Trace the exact boundary at fault (Config -> Camera -> Vision -> Normalizer -> Filter -> State Machine -> Clutch -> Dispatcher -> Android/OS Adapter -> Cleanup).
+
+Apply the minimal permanent root-cause fix without weakening guardrails.
+
+Re-run build, lint, type checks, and ALL 12 QA tests until 0 errors remain.
+
+MANDATORY FINAL GAP SCAN (MUST RUN BEFORE FINISHING):
+Search the entire repository and prove:
+
+Zero occurrences of TODO, FIXME, TBD, NotImplementedError, placeholder, mp.solutions, or mediapipe.solutions.
+
+Every file in BUILD_AUDIT.md exists, compiles cleanly, and is wired into the app (no orphan files).
+
+Every checkbox in BUILD_AUDIT.md is [x].
+
+README.md contains all 14 sections in full detail with exact working commands matching real file paths.
+
+All runnable builds, linters, and all 12 automated QA tests pass with 0 errors.
+
+9. REQUIRED FINAL PROOF REPORT
+Finish ONLY after the Final Gap Scan passes cleanly, and report:
+
+Final directory tree created (Kotlin Android app + Desktop/Web if selected).
+
+Exact terminal commands executed + real outputs for: Gap Scan, Kotlin/Gradle build & JUnit QA tests, Desktop/Web lint & QA tests.
+
+Confirmation that BUILD_AUDIT.md has 0 unchecked items and README.md has all 14 complete sections.
+
+Copy-paste run commands (for Android Studio / physical phone and Desktop/Web) + a quick 2-minute physical camera verification checklist for my real hands and audio.
+
+Begin now by confirming Section 0, checking the environment, and creating BUILD_AUDIT.md.
+
+
+
+
+
+
+
+Your East West University chats aren’t used to improve our models. Gemini is AI and can make mistakes. Your privacy & GeminiOpens in a new window
+

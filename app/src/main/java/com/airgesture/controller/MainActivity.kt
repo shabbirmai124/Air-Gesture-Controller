@@ -41,7 +41,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         previewView = PreviewView(this).apply {
-            scaleType = PreviewView.ScaleType.FILL_CENTER
+            scaleType = PreviewView.ScaleType.FIT_CENTER
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         }
 
@@ -50,6 +50,7 @@ class MainActivity : ComponentActivity() {
             monotonicClock = monotonicClock,
             onFrame = { bitmap, meta -> viewModel.onCameraFrame(bitmap, meta) },
             onCameraLabel = { label -> viewModel.updateCameraLabel(label) },
+            onLumaSampled = viewModel::updateAmbientLuma,
             onError = { message -> viewModel.reportError(message) }
         )
 
@@ -97,10 +98,19 @@ class MainActivity : ComponentActivity() {
                     onSelectMode = viewModel::selectMode,
                     onOpenCalibration = { viewModel.openCalibration(true) },
                     onOpenSandbox = { viewModel.openSandbox(true) },
+                    onOpenOnboarding = { viewModel.openOnboarding(true) },
+                    onCompleteOnboarding = viewModel::completeOnboarding,
+                    onDismissOnboarding = { viewModel.openOnboarding(false) },
                     onEnterMiniMode = ::enterMiniModePiP,
                     onVolumeChange = viewModel::setManualVolume,
                     onToggleActiveZone = viewModel::setActiveZoneGate,
                     onToggleOpenPalmClutch = viewModel::setOpenPalmClutch,
+                    onToggleShowSkeleton = viewModel::setShowSkeleton,
+                    onToggleHaptics = viewModel::setHapticsEnabled,
+                    onUpdatePinchThresholds = viewModel::updatePinchThresholds,
+                    onUpdateSmoothing = viewModel::updateSmoothing,
+                    onUpdateActiveZoneTop = viewModel::updateActiveZoneTop,
+                    onToggleClutchManual = viewModel::toggleClutchManual,
                     onToggleRemoteBridge = viewModel::setRemoteBridgeEnabled,
                     onSaveRemoteSettings = viewModel::updateRemoteBridgeSettings,
                     onFlipCamera = viewModel::flipCamera,
@@ -114,6 +124,10 @@ class MainActivity : ComponentActivity() {
                     onSandboxNextTrack = viewModel::sandboxNextTrack,
                     onSandboxPrevTrack = viewModel::sandboxPrevTrack,
                     onSandboxToggleMute = viewModel::sandboxToggleMute,
+                    onMediaPlayPause = viewModel::mediaPlayPause,
+                    onMediaNextTrack = viewModel::mediaNextTrack,
+                    onMediaPrevTrack = viewModel::mediaPrevTrack,
+                    onMediaToggleMute = viewModel::mediaToggleMute,
                     onSandboxNextSlide = viewModel::sandboxNextSlide,
                     onSandboxPrevSlide = viewModel::sandboxPrevSlide,
                     onRestartGame = viewModel::restartGame
@@ -139,6 +153,13 @@ class MainActivity : ComponentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         viewModel.setMiniMode(isInPictureInPictureMode)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (!isInPictureInPictureMode) {
+            viewModel.onLifecyclePaused()
+        }
     }
 
     override fun onDestroy() {

@@ -39,7 +39,7 @@ class DynamicWavesAndRetractionTest {
     }
 
     @Test
-    fun qa07_waveRequiresHorizontalDominanceAndBlocksRetraction() {
+    fun qa04_waveRequiresHorizontalDominanceAndBlocksRetraction() {
         val detector = DynamicWaveDetector()
         val config = GestureConfig(waveWindowMs = 300L, waveRatioHV = 2.0f, waveCooldownMs = 800L, retractionLockoutMs = 820L)
 

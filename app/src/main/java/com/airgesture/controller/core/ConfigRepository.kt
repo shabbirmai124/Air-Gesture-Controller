@@ -37,6 +37,9 @@ class ConfigRepository(private val context: Context) {
         val REMOTE_ENABLED = booleanPreferencesKey("remote_enabled")
         val REMOTE_URL = stringPreferencesKey("remote_url")
         val REMOTE_TOKEN = stringPreferencesKey("remote_token")
+        val SHOW_SKELETON = booleanPreferencesKey("show_skeleton")
+        val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
+        val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
     }
 
     val configFlow: Flow<GestureConfig> = context.airGestureDataStore.data.map { prefs ->
@@ -65,29 +68,34 @@ class ConfigRepository(private val context: Context) {
                 right = (prefs[Keys.ZONE_RIGHT] ?: default.activeZone.right).coerceIn(0.6f, 0.95f),
                 bottom = (prefs[Keys.ZONE_BOTTOM] ?: default.activeZone.bottom).coerceIn(0.7f, 0.98f)
             ),
-            calibrationCompleted = prefs[Keys.CALIBRATION_DONE] ?: false
+            calibrationCompleted = prefs[Keys.CALIBRATION_DONE] ?: false,
+            showSkeleton = prefs[Keys.SHOW_SKELETON] ?: true,
+            hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
+            onboardingCompleted = prefs[Keys.ONBOARDING_DONE] ?: false
         )
     }
 
     suspend fun saveConfig(config: GestureConfig) {
+        val safe = config.sanitized()
         context.airGestureDataStore.edit { prefs ->
-            val safeEngage = config.pinchEngageThreshold.coerceIn(0.12f, 0.50f)
-            val safeRelease = config.pinchReleaseThreshold.coerceIn(safeEngage + 0.06f, 0.70f)
-            prefs[Keys.PINCH_ENGAGE] = safeEngage
-            prefs[Keys.PINCH_RELEASE] = safeRelease
-            prefs[Keys.ACTIVE_ZONE_GATE] = config.activeZoneGateEnabled
-            prefs[Keys.OPEN_PALM_CLUTCH] = config.openPalmClutchEnabled
-            prefs[Keys.POINTER_MIN_CUTOFF] = config.pointerMinCutoff
-            prefs[Keys.DEFAULT_MIN_CUTOFF] = config.defaultMinCutoff
-            prefs[Keys.ONE_EURO_BETA] = config.oneEuroBeta
-            prefs[Keys.ZONE_LEFT] = config.activeZone.left
-            prefs[Keys.ZONE_TOP] = config.activeZone.top
-            prefs[Keys.ZONE_RIGHT] = config.activeZone.right
-            prefs[Keys.ZONE_BOTTOM] = config.activeZone.bottom
-            prefs[Keys.CALIBRATION_DONE] = config.calibrationCompleted
-            prefs[Keys.REMOTE_ENABLED] = config.remoteBridgeEnabled
-            prefs[Keys.REMOTE_URL] = config.remoteBridgeUrl
-            prefs[Keys.REMOTE_TOKEN] = config.remoteBridgeToken
+            prefs[Keys.PINCH_ENGAGE] = safe.pinchEngageThreshold
+            prefs[Keys.PINCH_RELEASE] = safe.pinchReleaseThreshold
+            prefs[Keys.ACTIVE_ZONE_GATE] = safe.activeZoneGateEnabled
+            prefs[Keys.OPEN_PALM_CLUTCH] = safe.openPalmClutchEnabled
+            prefs[Keys.POINTER_MIN_CUTOFF] = safe.pointerMinCutoff
+            prefs[Keys.DEFAULT_MIN_CUTOFF] = safe.defaultMinCutoff
+            prefs[Keys.ONE_EURO_BETA] = safe.oneEuroBeta
+            prefs[Keys.ZONE_LEFT] = safe.activeZone.left
+            prefs[Keys.ZONE_TOP] = safe.activeZone.top
+            prefs[Keys.ZONE_RIGHT] = safe.activeZone.right
+            prefs[Keys.ZONE_BOTTOM] = safe.activeZone.bottom
+            prefs[Keys.CALIBRATION_DONE] = safe.calibrationCompleted
+            prefs[Keys.REMOTE_ENABLED] = safe.remoteBridgeEnabled
+            prefs[Keys.REMOTE_URL] = safe.remoteBridgeUrl
+            prefs[Keys.REMOTE_TOKEN] = safe.remoteBridgeToken
+            prefs[Keys.SHOW_SKELETON] = safe.showSkeleton
+            prefs[Keys.HAPTICS_ENABLED] = safe.hapticsEnabled
+            prefs[Keys.ONBOARDING_DONE] = safe.onboardingCompleted
         }
     }
 

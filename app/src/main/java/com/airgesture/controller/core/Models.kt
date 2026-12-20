@@ -187,8 +187,63 @@ data class GestureConfig(
     val remoteBridgeUrl: String = "ws://192.168.1.10:8765",
     val remoteBridgeToken: String = "airgesture-local",
     val activeZone: ActiveZoneBox = ActiveZoneBox(),
-    val calibrationCompleted: Boolean = false
-)
+    val calibrationCompleted: Boolean = false,
+    val showSkeleton: Boolean = true,
+    val hapticsEnabled: Boolean = true,
+    val onboardingCompleted: Boolean = false
+) {
+    /**
+     * Clamps out-of-range or NaN values back into safe operational bounds.
+     */
+    fun sanitized(): GestureConfig {
+        val safeEngage = if (pinchEngageThreshold.isFinite()) pinchEngageThreshold.coerceIn(0.12f, 0.50f) else 0.28f
+        val safeRelease = if (pinchReleaseThreshold.isFinite()) {
+            pinchReleaseThreshold.coerceIn(safeEngage + 0.06f, 0.70f)
+        } else {
+            (safeEngage + 0.10f).coerceAtMost(0.70f)
+        }
+        return copy(
+            pinchEngageThreshold = safeEngage,
+            pinchReleaseThreshold = safeRelease,
+            pinchArmingMs = pinchArmingMs.coerceIn(40L, 400L),
+            pinchCooldownMs = pinchCooldownMs.coerceIn(200L, 2000L),
+            waveWindowMs = waveWindowMs.coerceIn(250L, 350L),
+            waveRatioHV = if (waveRatioHV.isFinite()) waveRatioHV.coerceIn(1.5f, 4.0f) else 2.0f,
+            waveCooldownMs = waveCooldownMs.coerceIn(400L, 2000L),
+            retractionLockoutMs = retractionLockoutMs.coerceIn(500L, 2000L),
+            fistHoldMs = fistHoldMs.coerceIn(400L, 2000L),
+            clutchHoldMs = clutchHoldMs.coerceIn(500L, 2500L),
+            autoSleepIdleMs = autoSleepIdleMs.coerceIn(5_000L, 60_000L),
+            volumeDeadbandPercent = if (volumeDeadbandPercent.isFinite()) volumeDeadbandPercent.coerceIn(1f, 8f) else 2.5f,
+            volumeMaxUpdateHz = volumeMaxUpdateHz.coerceIn(5, 20),
+            pointerMinCutoff = if (pointerMinCutoff.isFinite()) pointerMinCutoff.coerceIn(0.2f, 2.5f) else 0.5f,
+            defaultMinCutoff = if (defaultMinCutoff.isFinite()) defaultMinCutoff.coerceIn(0.5f, 4.0f) else 1.2f,
+            oneEuroBeta = if (oneEuroBeta.isFinite()) oneEuroBeta.coerceIn(0.005f, 0.5f) else 0.04f,
+            activeZone = ActiveZoneBox(
+                left = if (activeZone.left.isFinite()) activeZone.left.coerceIn(0.05f, 0.40f) else 0.18f,
+                top = if (activeZone.top.isFinite()) activeZone.top.coerceIn(0.15f, 0.60f) else 0.42f,
+                right = if (activeZone.right.isFinite()) activeZone.right.coerceIn(0.60f, 0.95f) else 0.82f,
+                bottom = if (activeZone.bottom.isFinite()) activeZone.bottom.coerceIn(0.70f, 0.98f) else 0.94f
+            )
+        )
+    }
+}
+
+enum class LightingStatus(val label: String) {
+    GOOD("Good Light"),
+    LOW("Low Light"),
+    BACKLIT("Too Bright");
+
+    companion object {
+        fun classify(averageLuma: Int): LightingStatus {
+            return when {
+                averageLuma < 55 -> LOW
+                averageLuma > 215 -> BACKLIT
+                else -> GOOD
+            }
+        }
+    }
+}
 
 /**
  * Telemetry snapshot emitted to the UI.
@@ -198,6 +253,8 @@ data class TelemetryState(
     val inferenceLatencyMs: Long = 0L,
     val cameraLabel: String = "Front Camera 640x480 @ 30 FPS",
     val delegateName: String = "CPU",
+    val averageLuma: Int = 128,
+    val lightingStatus: LightingStatus = LightingStatus.GOOD,
     val lastError: String? = null
 )
 
@@ -330,6 +387,7 @@ data class AirGestureUiState(
     val useFrontCamera: Boolean = true,
     val sandboxOpen: Boolean = false,
     val calibrationOpen: Boolean = false,
+    val onboardingOpen: Boolean = false,
     val inMiniMode: Boolean = false,
     val config: GestureConfig = GestureConfig(),
     val telemetry: TelemetryState = TelemetryState(),

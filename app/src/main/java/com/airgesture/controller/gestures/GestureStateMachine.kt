@@ -67,7 +67,9 @@ class GestureStateMachine(
             pose = pose,
             inActiveZone = features.inActiveZone,
             isKillSwitchPaused = isKillSwitchPaused,
-            config = config
+            config = config,
+            palmX = features.palmCenterX,
+            palmY = features.palmCenterY
         )
 
         if (clutch.toggledClutch) {

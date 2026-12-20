@@ -66,9 +66,9 @@ class HandLandmarkerEngine(
         val options = HandLandmarker.HandLandmarkerOptions.builder()
             .setBaseOptions(baseOptions)
             .setNumHands(2)
-            .setMinHandDetectionConfidence(0.55f)
-            .setMinHandPresenceConfidence(0.55f)
-            .setMinTrackingConfidence(0.50f)
+            .setMinHandDetectionConfidence(0.65f)
+            .setMinHandPresenceConfidence(0.60f)
+            .setMinTrackingConfidence(0.55f)
             .setRunningMode(RunningMode.LIVE_STREAM)
             .setResultListener(this::handleResult)
             .setErrorListener(this::handleRuntimeError)
@@ -111,12 +111,13 @@ class HandLandmarkerEngine(
         }
 
         val allLandmarks = result.landmarks()
-        val handednesses = result.handednesses()
-        val observations = allLandmarks.mapIndexed { index, handPoints ->
-            val categoryList = handednesses.getOrNull(index)
+        val handednessList = result.handedness()
+        val observations = allLandmarks.mapIndexedNotNull { index, handPoints ->
+            val categoryList = handednessList.getOrNull(index)
             val topCategory = categoryList?.firstOrNull()
             val label = topCategory?.categoryName() ?: "Right"
             val score = topCategory?.score() ?: 0f
+            if (score < 0.55f) return@mapIndexedNotNull null
             val points = handPoints.map { lm ->
                 LandmarkPoint(x = lm.x(), y = lm.y(), z = lm.z())
             }

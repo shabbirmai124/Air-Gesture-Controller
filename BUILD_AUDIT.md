@@ -35,16 +35,17 @@ Status key: `[ ]` Pending | `[x]` Written, wired, and verified
 ## 3. UI & Dark HUD Specification
 - [x] `ui/theme/Theme.kt` — Obsidian-slate `#0B1018`, `#121926`, `#223047`, cyan `#22D3EE`, emerald `#10B981`, amber `#F59E0B`, slate `#64748B`
 - [x] `ui/MainViewModel.kt` — `StateFlow` orchestrator for camera, engine, mode, calibration, sandbox, remote bridge, kill switch
-- [x] `ui/components/TopControlBar.kt` — Brand title, Music/Slides/Game tabs, 3-color status pill, FPS/ms, 100% Local, Calibrate/Sandbox/Mini Mode
-- [x] `ui/components/CameraHudOverlay.kt` — Glowing cyan 21-point skeleton, ACTIVE ZONE dashed box, radial hold ring
+- [x] `ui/components/TopControlBar.kt` — Brand title, Music/Slides/Game tabs (wide) / compact mobile header, pulsing 3-color status pill, FPS/ms, 100% Local, Calibrate/Sandbox/Mini Mode/Help
+- [x] `ui/components/CameraHudOverlay.kt` — Toggleable glowing cyan 21-point skeleton, ACTIVE ZONE dashed box with corner reticles, radial hold ring, FIT_CENTER-aligned laser dot
 - [x] `ui/components/PinchMeterGauge.kt` — Vertical 0.0-1.0 live gauge with Release (0.38) & Engage (0.28) dynamic tick marks
 - [x] `ui/components/StateMachineCard.kt` — 4-node progression `IDLE -> ARMED -> ACTIVE -> COOLDOWN` + live volume/slide/game telemetry
 - [x] `ui/components/GestureListCard.kt` — Active mode icon + label rows with trigger flash highlight
-- [x] `ui/components/ClutchSafetyCard.kt` — Active Zone Gate, Open-Palm Clutch, Remote Bridge, Camera Flip, Pause/Kill Switch
+- [x] `ui/components/ClutchSafetyCard.kt` — Active Zone Gate, Open-Palm Clutch, Skeleton & Haptics toggles, expandable Gesture Tuning sliders, Remote Bridge, Camera Flip, Pause/Kill Switch
 - [x] `ui/CalibrationDialog.kt` — Guided 5-second resting/open/pinch/wave wizard saved to DataStore
+- [x] `ui/OnboardingDialog.kt` — Mobile Phone Setup & Preflight checklist (Camera Permission, Live Lighting Check, Local Model Ready)
 - [x] `ui/PracticeSandboxScreen.kt` — Built-in safe mock music player, 3-slide deck with laser dot, playable Air Game canvas
-- [x] `ui/MainScreen.kt` — Responsive portrait & landscape/tablet HUD layout + permission prompt + Mini Mode PiP layout
-- [x] `MainActivity.kt` — Edge-to-edge host, runtime CAMERA permission flow, PiP controller, lifecycle teardown
+- [x] `ui/MainScreen.kt` — Responsive portrait (bottom NavigationBar, lighting warning pill, floating camera controls, quick media transport) & landscape/tablet HUD + Mini Mode PiP layout
+- [x] `MainActivity.kt` — Edge-to-edge host, runtime CAMERA permission flow, ambient luma wiring, PiP controller, lifecycle teardown
 
 ## 4. Complete Gesture Specification (10/10)
 - [x] Music: Thumb-index pinch tap -> Play/Pause (0.28/0.38 hysteresis, 140 ms arming, 600 ms cooldown)

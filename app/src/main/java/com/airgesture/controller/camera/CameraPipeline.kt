@@ -27,6 +27,7 @@ class CameraPipeline(
     private val monotonicClock: MonotonicClock,
     private val onFrame: (Bitmap, FrameMeta) -> Unit,
     private val onCameraLabel: (String) -> Unit,
+    private val onLumaSampled: (Int) -> Unit,
     private val onError: (String) -> Unit
 ) {
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
@@ -83,11 +84,16 @@ class CameraPipeline(
 
                 val labelPrefix = if (isFrontActual) "Front Camera" else "Rear Camera"
                 var lastReportedResolution = ""
+                var frameCounter = 0
 
                 imageAnalysis.setAnalyzer(executor) { imageProxy ->
                     try {
                         if (isDisposed.get()) return@setAnalyzer
                         val bitmap = converter.convert(imageProxy, mirrorHorizontal = isFrontActual)
+                        frameCounter += 1
+                        if (frameCounter % 15 == 0) {
+                            onLumaSampled(converter.estimateAverageLuma(bitmap))
+                        }
                         val timestampMs = monotonicClock.nowMs()
                         val resolutionText = "${bitmap.width}x${bitmap.height}"
                         if (resolutionText != lastReportedResolution) {

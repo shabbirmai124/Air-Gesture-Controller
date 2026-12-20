@@ -57,6 +57,34 @@ class FrameConverter {
         return target
     }
 
+    /**
+     * Estimates average scene luminance (0..255) via coarse 8x8 grid sampling for low-light/backlight warnings.
+     */
+    fun estimateAverageLuma(bitmap: Bitmap): Int {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 8 || h < 8) return 128
+        var total = 0L
+        var count = 0
+        val stepX = (w / 8).coerceAtLeast(1)
+        val stepY = (h / 8).coerceAtLeast(1)
+        var y = stepY / 2
+        while (y < h) {
+            var x = stepX / 2
+            while (x < w) {
+                val pixel = bitmap.getPixel(x, y)
+                val r = (pixel shr 16) and 0xFF
+                val g = (pixel shr 8) and 0xFF
+                val b = pixel and 0xFF
+                total += (0.299f * r + 0.587f * g + 0.114f * b).toLong()
+                count += 1
+                x += stepX
+            }
+            y += stepY
+        }
+        return if (count > 0) (total / count).toInt().coerceIn(0, 255) else 128
+    }
+
     private fun copyRgbaPlaneIntoBitmap(
         buffer: ByteBuffer,
         width: Int,

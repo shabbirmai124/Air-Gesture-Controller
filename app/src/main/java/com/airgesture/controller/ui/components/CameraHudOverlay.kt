@@ -32,8 +32,9 @@ private val handBoneConnections = listOf(
 )
 
 /**
- * Renders the glowing cyan 21-point MediaPipe hand skeleton, lower-center dashed ACTIVE ZONE
- * rounded rectangle, and radial hold progress ring centered on Middle_MCP (9).
+ * Renders the optional glowing cyan 21-point MediaPipe hand skeleton, lower-center dashed
+ * ACTIVE ZONE rounded rectangle with corner reticles, radial hold progress ring centered on
+ * Middle_MCP (9), and FIT_CENTER-aligned laser pointer dot.
  */
 @Composable
 fun CameraHudOverlay(
@@ -45,6 +46,7 @@ fun CameraHudOverlay(
     laserVisible: Boolean,
     laserX: Float,
     laserY: Float,
+    showSkeleton: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val textMeasurer = rememberTextMeasurer()
@@ -79,61 +81,90 @@ fun CameraHudOverlay(
             )
         )
 
+        // Crisp tactical corner reticle brackets around Active Zone
+        val bracketLen = 14.dp.toPx()
+        val bracketStroke = if (inActiveZone) 3.dp.toPx() else 2.dp.toPx()
+        val zoneRight = zoneLeft + zoneWidth
+        val zoneBottom = zoneTop + zoneHeight
+        // Top-left
+        drawLine(zoneColor, Offset(zoneLeft, zoneTop + 10.dp.toPx()), Offset(zoneLeft, zoneTop + 10.dp.toPx() + bracketLen), bracketStroke, StrokeCap.Round)
+        drawLine(zoneColor, Offset(zoneLeft + 10.dp.toPx(), zoneTop), Offset(zoneLeft + 10.dp.toPx() + bracketLen, zoneTop), bracketStroke, StrokeCap.Round)
+        // Top-right
+        drawLine(zoneColor, Offset(zoneRight, zoneTop + 10.dp.toPx()), Offset(zoneRight, zoneTop + 10.dp.toPx() + bracketLen), bracketStroke, StrokeCap.Round)
+        drawLine(zoneColor, Offset(zoneRight - 10.dp.toPx(), zoneTop), Offset(zoneRight - 10.dp.toPx() - bracketLen, zoneTop), bracketStroke, StrokeCap.Round)
+        // Bottom-left
+        drawLine(zoneColor, Offset(zoneLeft, zoneBottom - 10.dp.toPx()), Offset(zoneLeft, zoneBottom - 10.dp.toPx() - bracketLen), bracketStroke, StrokeCap.Round)
+        drawLine(zoneColor, Offset(zoneLeft + 10.dp.toPx(), zoneBottom), Offset(zoneLeft + 10.dp.toPx() + bracketLen, zoneBottom), bracketStroke, StrokeCap.Round)
+        // Bottom-right
+        drawLine(zoneColor, Offset(zoneRight, zoneBottom - 10.dp.toPx()), Offset(zoneRight, zoneBottom - 10.dp.toPx() - bracketLen), bracketStroke, StrokeCap.Round)
+        drawLine(zoneColor, Offset(zoneRight - 10.dp.toPx(), zoneBottom), Offset(zoneRight - 10.dp.toPx() - bracketLen, zoneBottom), bracketStroke, StrokeCap.Round)
+
         val zoneLabelResult = textMeasurer.measure(
-            text = "ACTIVE ZONE",
+            text = if (inActiveZone) "ACTIVE ZONE • LOCKED" else "ACTIVE ZONE",
             style = TextStyle(
                 color = zoneColor,
                 fontFamily = JetBrainsMonoFontFamily,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = 1.2.sp
+                letterSpacing = 1.1.sp
             )
         )
         drawText(
             textLayoutResult = zoneLabelResult,
-            topLeft = Offset(zoneLeft + 12.dp.toPx(), zoneTop + 8.dp.toPx())
+            topLeft = Offset(zoneLeft + 14.dp.toPx(), zoneTop + 9.dp.toPx())
         )
 
-        // Glowing cyan 21-point hand skeleton (0..20)
+        // Compute FIT_CENTER projection rect once so BOTH skeleton and laser dot match PreviewView
+        val frameW = observation?.frameMeta?.width?.coerceAtLeast(1)?.toFloat() ?: 4f
+        val frameH = observation?.frameMeta?.height?.coerceAtLeast(1)?.toFloat() ?: 3f
+        val scale = minOf(size.width / frameW, size.height / frameH)
+        val drawW = frameW * scale
+        val drawH = frameH * scale
+        val offsetX = (size.width - drawW) / 2f
+        val offsetY = (size.height - drawH) / 2f
+
+        // Project 21-point hand skeleton and hold-progress ring
         if (observation != null && observation.landmarks.size >= 21) {
             val pts = observation.landmarks.map { lm ->
-                Offset(lm.x * size.width, lm.y * size.height)
+                Offset(offsetX + lm.x * drawW, offsetY + lm.y * drawH)
             }
 
-            // Outer glow pass
-            handBoneConnections.forEach { (start, end) ->
-                drawLine(
-                    color = HudPalette.Cyan.copy(alpha = 0.28f),
-                    start = pts[start],
-                    end = pts[end],
-                    strokeWidth = 7.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-            }
+            if (showSkeleton) {
+                // Outer glow pass
+                handBoneConnections.forEach { (start, end) ->
+                    drawLine(
+                        color = HudPalette.Cyan.copy(alpha = 0.28f),
+                        start = pts[start],
+                        end = pts[end],
+                        strokeWidth = 7.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
 
-            // Crisp core skeleton pass
-            handBoneConnections.forEach { (start, end) ->
-                drawLine(
-                    color = HudPalette.Cyan,
-                    start = pts[start],
-                    end = pts[end],
-                    strokeWidth = 2.4.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-            }
+                // Crisp core skeleton pass
+                handBoneConnections.forEach { (start, end) ->
+                    drawLine(
+                        color = HudPalette.Cyan,
+                        start = pts[start],
+                        end = pts[end],
+                        strokeWidth = 2.4.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
 
-            pts.forEachIndexed { idx, point ->
-                val isKeyLandmark = idx == 0 || idx == 4 || idx == 8 || idx == 9 || idx == 12 || idx == 16 || idx == 20
-                drawCircle(
-                    color = HudPalette.Cyan.copy(alpha = 0.35f),
-                    radius = if (isKeyLandmark) 8.dp.toPx() else 5.dp.toPx(),
-                    center = point
-                )
-                drawCircle(
-                    color = if (idx == 9) HudPalette.Emerald else Color.White,
-                    radius = if (isKeyLandmark) 3.8.dp.toPx() else 2.4.dp.toPx(),
-                    center = point
-                )
+                pts.forEachIndexed { idx, point ->
+                    val isKeyLandmark = idx == 0 || idx == 4 || idx == 8 || idx == 9 || idx == 12 || idx == 16 || idx == 20
+                    drawCircle(
+                        color = HudPalette.Cyan.copy(alpha = 0.35f),
+                        radius = if (isKeyLandmark) 8.dp.toPx() else 5.dp.toPx(),
+                        center = point
+                    )
+                    drawCircle(
+                        color = if (idx == 9) HudPalette.Emerald else Color.White,
+                        radius = if (isKeyLandmark) 3.8.dp.toPx() else 2.4.dp.toPx(),
+                        center = point
+                    )
+                }
             }
 
             // Radial hold-progress ring around palm center (Middle_MCP 9)
@@ -184,9 +215,13 @@ fun CameraHudOverlay(
             }
         }
 
-        // Laser pointer preview dot on live feed during Slides index pointing
+        // Laser pointer preview dot aligned inside the exact FIT_CENTER frame rect
         if (laserVisible) {
-            val dot = Offset(laserX * size.width, laserY * size.height)
+            val dot = if (observation != null) {
+                Offset(offsetX + laserX * drawW, offsetY + laserY * drawH)
+            } else {
+                Offset(laserX * size.width, laserY * size.height)
+            }
             drawCircle(
                 color = HudPalette.LaserRed.copy(alpha = 0.28f),
                 radius = 16.dp.toPx(),

@@ -24,6 +24,8 @@ class ClutchGuard(
     private var isAwake: Boolean = startActive
     private var lastActivityTimestampMs: Long = Long.MIN_VALUE
     private var openPalmHoldStartMs: Long = Long.MIN_VALUE
+    private var openPalmAnchorX: Float = 0f
+    private var openPalmAnchorY: Float = 0f
     private var openPalmLatched: Boolean = false
 
     fun evaluate(
@@ -31,7 +33,9 @@ class ClutchGuard(
         pose: StaticPose,
         inActiveZone: Boolean,
         isKillSwitchPaused: Boolean,
-        config: GestureConfig
+        config: GestureConfig,
+        palmX: Float = 0.5f,
+        palmY: Float = 0.5f
     ): ClutchDecision {
         if (isKillSwitchPaused) {
             resetHold()
@@ -59,8 +63,12 @@ class ClutchGuard(
 
         if (config.openPalmClutchEnabled && pose == StaticPose.OPEN_PALM && zoneOkay) {
             if (!openPalmLatched) {
-                if (openPalmHoldStartMs == Long.MIN_VALUE) {
+                val movedTooMuch = openPalmHoldStartMs != Long.MIN_VALUE &&
+                    kotlin.math.hypot(palmX - openPalmAnchorX, palmY - openPalmAnchorY) > 0.055f
+                if (openPalmHoldStartMs == Long.MIN_VALUE || movedTooMuch) {
                     openPalmHoldStartMs = timestampMs
+                    openPalmAnchorX = palmX
+                    openPalmAnchorY = palmY
                 }
                 val elapsed = (timestampMs - openPalmHoldStartMs).coerceAtLeast(0L)
                 progress = (elapsed.toFloat() / config.clutchHoldMs.coerceAtLeast(200L)).coerceIn(0f, 1f)

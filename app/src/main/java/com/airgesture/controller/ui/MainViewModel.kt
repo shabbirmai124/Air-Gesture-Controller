@@ -23,6 +23,7 @@ import com.airgesture.controller.core.FrameMetricsTracker
 import com.airgesture.controller.core.GestureConfig
 import com.airgesture.controller.core.GestureEvent
 import com.airgesture.controller.core.HandObservation
+import com.airgesture.controller.core.LightingStatus
 import com.airgesture.controller.core.StateMachinePhase
 import com.airgesture.controller.gestures.GestureStateMachine
 import com.airgesture.controller.processing.FeatureExtractor
@@ -87,7 +88,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch {
             configRepository.configFlow.collect { loadedConfig ->
-                _uiState.update { it.copy(config = loadedConfig) }
+                _uiState.update { it.copy(config = loadedConfig.sanitized()) }
             }
         }
         initializeVisionEngine()
@@ -131,6 +132,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateAmbientLuma(luma: Int) {
+        val clamped = luma.coerceIn(0, 255)
+        val status = LightingStatus.classify(clamped)
+        _uiState.update { state ->
+            if (state.telemetry.averageLuma == clamped && state.telemetry.lightingStatus == status) {
+                state
+            } else {
+                state.copy(
+                    telemetry = state.telemetry.copy(
+                        averageLuma = clamped,
+                        lightingStatus = status
+                    )
+                )
+            }
+        }
+    }
+
     private fun handleVisionResult(
         observations: List<HandObservation>,
         timestampMs: Long,
@@ -138,7 +156,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         val (fps, smoothedLatency) = metricsTracker.recordFrame(timestampMs, latencyMs)
         val current = _uiState.value
-        val selected = ownerSelector.selectOwner(observations, current.config.activeZone)
+        val validObservations = observations.filter { it.confidence >= 0.55f }
+        val selected = ownerSelector.selectOwner(validObservations, current.config.activeZone)
 
         if (selected == null) {
             featureExtractor.onTrackingMissed()
@@ -257,6 +276,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun onLifecyclePaused() {
+        actionDispatcher.releaseAllHeldInputs()
+        _uiState.update {
+            it.copy(
+                slidesState = slideDeckController.state,
+                gameState = airGameController.state
+            )
+        }
+    }
+
     fun flipCamera() {
         _uiState.update { it.copy(useFrontCamera = !it.useFrontCamera) }
     }
@@ -267,6 +296,65 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setOpenPalmClutch(enabled: Boolean) {
         updateConfig { it.copy(openPalmClutchEnabled = enabled) }
+    }
+
+    fun setShowSkeleton(enabled: Boolean) {
+        updateConfig { it.copy(showSkeleton = enabled) }
+    }
+
+    fun setHapticsEnabled(enabled: Boolean) {
+        updateConfig { it.copy(hapticsEnabled = enabled) }
+    }
+
+    fun updatePinchThresholds(engage: Float, release: Float) {
+        updateConfig { current ->
+            val safeEngage = engage.coerceIn(0.14f, 0.46f)
+            val safeRelease = release.coerceIn(safeEngage + 0.06f, 0.68f)
+            current.copy(
+                pinchEngageThreshold = safeEngage,
+                pinchReleaseThreshold = safeRelease
+            ).sanitized()
+        }
+    }
+
+    fun updateSmoothing(defaultCutoff: Float, pointerCutoff: Float, beta: Float) {
+        updateConfig { current ->
+            current.copy(
+                defaultMinCutoff = defaultCutoff,
+                pointerMinCutoff = pointerCutoff,
+                oneEuroBeta = beta
+            ).sanitized()
+        }
+    }
+
+    fun updateActiveZoneTop(top: Float) {
+        updateConfig { current ->
+            current.copy(
+                activeZone = current.activeZone.copy(top = top.coerceIn(0.18f, 0.60f))
+            ).sanitized()
+        }
+    }
+
+    fun toggleClutchManual() {
+        val current = _uiState.value
+        if (current.isPausedKillSwitch) return
+        val nowMs = System.nanoTime() / 1_000_000L
+        val nextAwake = !stateMachine.clutchGuard.isAwake()
+        stateMachine.clutchGuard.setAwake(nextAwake, nowMs)
+        if (!nextAwake) {
+            actionDispatcher.releaseAllHeldInputs()
+        }
+        performSubtleHaptic()
+        _uiState.update { state ->
+            state.copy(
+                engineStatus = if (nextAwake) EngineStatus.ACTIVE else EngineStatus.SLEEPING,
+                phase = StateMachinePhase.IDLE,
+                holdProgress = 0f,
+                holdLabel = "",
+                lastTriggeredLabel = if (nextAwake) "Clutch Awake" else "Clutch Sleeping",
+                lastTriggeredTimestampMs = nowMs
+            )
+        }
     }
 
     fun setRemoteBridgeEnabled(enabled: Boolean) {
@@ -304,6 +392,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             calibrationPinchSamples.clear()
         }
         _uiState.update { it.copy(calibrationOpen = open) }
+    }
+
+    fun openOnboarding(open: Boolean) {
+        _uiState.update { it.copy(onboardingOpen = open) }
+    }
+
+    fun completeOnboarding() {
+        updateConfig { it.copy(onboardingCompleted = true) }
+        _uiState.update { it.copy(onboardingOpen = false) }
     }
 
     fun setMiniMode(active: Boolean) {
@@ -383,6 +480,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(mediaState = mediaController.state) }
     }
 
+    // Live transport controls for the handheld Music tab (respect sandbox mode if active)
+    fun mediaPlayPause() {
+        mediaController.togglePlayPause(sandboxOnly = _uiState.value.sandboxOpen)
+        _uiState.update { it.copy(mediaState = mediaController.state) }
+    }
+
+    fun mediaNextTrack() {
+        mediaController.nextTrack(sandboxOnly = _uiState.value.sandboxOpen)
+        _uiState.update { it.copy(mediaState = mediaController.state) }
+    }
+
+    fun mediaPrevTrack() {
+        mediaController.previousTrack(sandboxOnly = _uiState.value.sandboxOpen)
+        _uiState.update { it.copy(mediaState = mediaController.state) }
+    }
+
+    fun mediaToggleMute() {
+        mediaController.toggleMute(sandboxOnly = _uiState.value.sandboxOpen)
+        _uiState.update { it.copy(mediaState = mediaController.state) }
+    }
+
     fun sandboxNextSlide() {
         slideDeckController.nextSlide()
         _uiState.update { it.copy(slidesState = slideDeckController.state) }
@@ -425,6 +543,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun performSubtleHaptic() {
+        if (!_uiState.value.config.hapticsEnabled) return
         try {
             vibrator?.vibrate(VibrationEffect.createOneShot(22L, VibrationEffect.DEFAULT_AMPLITUDE))
         } catch (e: SecurityException) {

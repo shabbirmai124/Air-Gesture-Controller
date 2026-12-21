@@ -1,6 +1,6 @@
 {
   "name": "Air Gesture",
-  "description": "Real-time on-device 21-point hand tracking and air gesture controller with One-Euro adaptive filtering, interactive simulation lab, custom action mapping, and live device media, volume, brightness, and cursor control.",
+  "description": "Offline on-device 21-point hand tracking and air gesture controller with One-Euro filtering, interactive simulation lab, hardened privacy controls, and hands-free music, dialer, flashlight, camera, assistant, volume, brightness, and cursor commands.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

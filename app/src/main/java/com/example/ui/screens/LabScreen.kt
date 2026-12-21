@@ -24,8 +24,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.BackHand
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -34,15 +37,19 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -55,13 +62,16 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.engine.FingerState
 import com.example.engine.GestureType
 import com.example.engine.SyntheticHandPoses
+import com.example.engine.SystemAction
 import com.example.ui.AirGestureUiState
 import com.example.ui.GestureViewModel
+import com.example.ui.components.AnatomicalHandGuideCanvas
 import com.example.ui.components.FilterOscilloscope
 import com.example.ui.components.FingerTelemetryGrid
-import com.example.ui.components.HandSkeletonCanvas
 import com.example.ui.components.PinchHysteresisBar
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TelemetryReadout
@@ -98,6 +108,15 @@ fun LabScreen(
     val latestOffsetX by rememberUpdatedState(controls.palmOffsetX)
     val latestOffsetY by rememberUpdatedState(controls.palmOffsetY)
 
+    var showAnatomyShell by remember { mutableStateOf(true) }
+    var showAnatomyLabels by remember { mutableStateOf(true) }
+    var showDualHandPreview by remember { mutableStateOf(false) }
+    var exploredPoses by remember { mutableStateOf(setOf(GestureType.OPEN_PALM)) }
+
+    LaunchedEffect(controls.selectedPose) {
+        exploredPoses = exploredPoses + controls.selectedPose
+    }
+
     val stageCard: @Composable (Modifier) -> Unit = { stageMod ->
         Column(modifier = stageMod, verticalArrangement = Arrangement.spacedBy(10.dp)) {
             var dragX by remember { mutableFloatStateOf(0f) }
@@ -131,15 +150,15 @@ fun LabScreen(
                     }
                     .testTag("lab_interactive_canvas")
             ) {
-                HandSkeletonCanvas(
+                AnatomicalHandGuideCanvas(
                     frame = simFrame,
-                    frameDimensions = uiState.frameDimensions,
-                    useFillCenterCrop = false,
-                    showSkeleton = true,
+                    showAnatomyShell = showAnatomyShell,
+                    showAnatomyLabels = showAnatomyLabels,
                     showBoundingBox = uiState.config.showBoundingBox,
                     showLandmarkIndices = uiState.config.showLandmarkIndices,
                     showRawGhost = controls.showRawOverlay,
-                    showGridBackdrop = true,
+                    showDualHandPreview = showDualHandPreview,
+                    activePose = controls.selectedPose,
                     modifier = Modifier.fillMaxSize()
                 )
 
@@ -148,26 +167,19 @@ fun LabScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.TopCenter)
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     StatusPill(
-                        text = simFrame?.stableGesture?.displayName?.uppercase() ?: "IDLE",
-                        color = if (simFrame?.isPinchLatched == true) SignalAccent else StatusOk
-                    )
-                    Row {
-                        IconButton(
-                            onClick = viewModel::toggleSimRawOverlay,
-                            modifier = Modifier.testTag("lab_toggle_raw_overlay")
-                        ) {
-                            Icon(
-                                imageVector = if (controls.showRawOverlay) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                                contentDescription = "Toggle raw noisy skeleton ghost",
-                                tint = if (controls.showRawOverlay) StatusWarn else TextSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
+                        text = if (showDualHandPreview) "2-HAND GUIDE" else simFrame?.stableGesture?.displayName?.uppercase() ?: "IDLE",
+                        color = when {
+                            showDualHandPreview -> StatusOk
+                            simFrame?.isPinchLatched == true -> SignalAccent
+                            else -> StatusOk
                         }
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
                             onClick = viewModel::toggleSimAutoSequence,
                             modifier = Modifier.testTag("lab_auto_demo_button")
@@ -202,14 +214,58 @@ fun LabScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "DRAG PALM TO MOVE OR SWIPE",
+                        text = if (showDualHandPreview) "2-HAND PINCH SPREAD PREVIEW" else "DRAG PALM TO MOVE OR SWIPE",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextMuted
                     )
                     Text(
-                        text = metrics?.let { "ROLL ${"%.0f".format(it.wristRollDeg)}°" } ?: "--",
+                        text = metrics?.let { "ROLL ${"%.0f".format(it.wristRollDeg)}° · ${it.estimatedDistanceCm.toInt()}cm" } ?: "--",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
+                    )
+                }
+            }
+
+            // Anatomical view layer toggles (uncluttered labeled chips)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                item {
+                    LabLayerChip(
+                        icon = Icons.Rounded.BackHand,
+                        label = "SKIN SHELL",
+                        active = showAnatomyShell,
+                        activeColor = StatusOk,
+                        onClick = { showAnatomyShell = !showAnatomyShell },
+                        modifier = Modifier.testTag("lab_toggle_anatomy_shell")
+                    )
+                }
+                item {
+                    LabLayerChip(
+                        icon = Icons.AutoMirrored.Rounded.Label,
+                        label = "BONE LABELS",
+                        active = showAnatomyLabels,
+                        activeColor = TextPrimary,
+                        onClick = { showAnatomyLabels = !showAnatomyLabels },
+                        modifier = Modifier.testTag("lab_toggle_anatomy_labels")
+                    )
+                }
+                item {
+                    LabLayerChip(
+                        icon = Icons.Rounded.BackHand,
+                        label = "2-HAND SPAN",
+                        active = showDualHandPreview,
+                        activeColor = StatusOk,
+                        onClick = { showDualHandPreview = !showDualHandPreview },
+                        modifier = Modifier.testTag("lab_toggle_dual_hand")
+                    )
+                }
+                item {
+                    LabLayerChip(
+                        icon = if (controls.showRawOverlay) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                        label = "RAW GHOST",
+                        active = controls.showRawOverlay,
+                        activeColor = StatusWarn,
+                        onClick = viewModel::toggleSimRawOverlay,
+                        modifier = Modifier.testTag("lab_toggle_raw_overlay")
                     )
                 }
             }
@@ -251,6 +307,17 @@ fun LabScreen(
                 SwipeKey(Icons.Rounded.ArrowUpward, "UP", { viewModel.triggerSimSwipe(GestureType.SWIPE_UP) }, Modifier.weight(1f).testTag("sim_swipe_up"))
                 SwipeKey(Icons.Rounded.ArrowDownward, "DOWN", { viewModel.triggerSimSwipe(GestureType.SWIPE_DOWN) }, Modifier.weight(1f).testTag("sim_swipe_down"))
             }
+
+            // Helpful Anatomical Gesture Guidance Card
+            val mappedAction = uiState.config.mappings[controls.selectedPose] ?: SystemAction.NONE
+            GestureGuidanceCard(
+                pose = controls.selectedPose,
+                mappedAction = mappedAction,
+                metrics = metrics,
+                exploredCount = exploredPoses.size,
+                totalCount = SyntheticHandPoses.availablePoses.size,
+                onTestAction = { viewModel.manualExecute(mappedAction) }
+            )
         }
     }
 
@@ -313,11 +380,25 @@ fun LabScreen(
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = "SIGNAL INJECTION",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextMuted
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "SIGNAL INJECTION",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextMuted
+                    )
+                    if (controls.pinchGapOverride != null) {
+                        TextButton(
+                            onClick = { viewModel.setSimPinchGap(null) },
+                            modifier = Modifier.testTag("lab_reset_pinch_auto")
+                        ) {
+                            Text("RESET PINCH AUTO", style = MaterialTheme.typography.labelSmall, color = SignalAccent)
+                        }
+                    }
+                }
                 LabSliderRow(
                     label = "Pinch Gap",
                     valueText = controls.pinchGapOverride?.let { "%.2f".format(it) } ?: "Auto",
@@ -466,5 +547,174 @@ private fun LabSliderRow(
             ),
             modifier = Modifier.fillMaxWidth()
         )
+    }
+}
+
+@Composable
+private fun GestureGuidanceCard(
+    pose: GestureType,
+    mappedAction: SystemAction,
+    metrics: com.example.engine.HandGeometryMetrics?,
+    exploredCount: Int,
+    totalCount: Int,
+    onTestAction: () -> Unit
+) {
+    val tipText = when (pose) {
+        GestureType.OPEN_PALM -> "Spread all 5 fingers relaxed toward the lens (30–70 cm). Great for Play / Pause."
+        GestureType.PINCH -> "Touch thumb tip (4) and index tip (8). Hold & drag up/down to modulate Volume or Brightness."
+        GestureType.OK_SIGN -> "Pinch thumb + index into a ring while keeping middle, ring, and pinky straight."
+        GestureType.FIST -> "Curl all 4 fingers tight into the palm with thumb resting outside. Instantly mutes audio."
+        GestureType.POINT -> "Extend only your index finger to steer the live air cursor across the screen."
+        GestureType.PEACE -> "Raise index & middle fingers in a V while curling ring and pinky to skip tracks."
+        GestureType.THREE_FINGERS -> "Raise index, middle & ring straight; curl pinky to boost screen brightness +15%."
+        GestureType.FOUR_FINGERS -> "Raise index, middle, ring & pinky straight while tucking your thumb across the palm."
+        GestureType.THUMB_UP -> "Tuck 4 fingers into palm and point thumb straight up to raise Volume."
+        GestureType.THUMB_DOWN -> "Tuck 4 fingers into palm and point thumb straight down to lower Volume."
+        GestureType.PINKY_UP -> "Extend only your pinky finger straight up while curling index, middle & ring."
+        GestureType.CALL_ME -> "Extend thumb & pinky outward (Shaka sign) with middle 3 fingers curled to launch Phone Dialer."
+        GestureType.FINGER_GUN -> "Form a crisp L-shape with thumb & index extended straight out for quick Max Brightness."
+        GestureType.SPIDERMAN -> "Extend thumb, index & pinky (ILY sign) while curling middle & ring to launch Music."
+        GestureType.VULCAN -> "Keep all 4 fingers straight and split a wide V-gap between your middle & ring fingertips."
+        GestureType.ROCK_ON -> "Extend index & pinky, curl middle & ring to toggle Armed / Standby safety lock."
+        else -> "Sweep your open palm swiftly and straight across the frame."
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(SlateSurface)
+            .border(1.dp, HairlineBorder, RoundedCornerShape(8.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "ANATOMICAL GUIDE · ${pose.displayName.uppercase()}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = StatusOk
+                )
+                Text(
+                    text = "Explored $exploredCount / $totalCount poses · Action: ${mappedAction.displayName}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted
+                )
+            }
+            if (mappedAction != SystemAction.NONE) {
+                Surface(
+                    onClick = onTestAction,
+                    color = SignalAccent.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(4.dp),
+                    border = BorderStroke(1.dp, SignalAccent),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("lab_test_mapped_action")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(Icons.Rounded.Bolt, contentDescription = "Test mapped action", tint = SignalAccent, modifier = Modifier.size(15.dp))
+                        Text("TEST", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = TextPrimary)
+                    }
+                }
+            }
+        }
+
+        LinearProgressIndicator(
+            progress = { (exploredCount.toFloat() / totalCount.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .clip(RoundedCornerShape(2.dp)),
+            color = StatusOk,
+            trackColor = ObsidianBg
+        )
+
+        Text(
+            text = tipText,
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary
+        )
+
+        // Live 5-finger posture checklist pills
+        if (metrics != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                metrics.fingers.forEach { f ->
+                    val pillColor = when (f.state) {
+                        FingerState.EXTENDED -> StatusOk
+                        FingerState.HALF -> StatusWarn
+                        FingerState.CURLED -> TextMuted
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(ObsidianBg)
+                            .border(1.dp, pillColor.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
+                            .padding(vertical = 5.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(f.name.shortLabel, style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp), color = TextMuted)
+                        Text(
+                            text = f.state.label,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                            color = pillColor
+                        )
+                    }
+                }
+            }
+        }
+
+        Text(
+            text = "TIP: Pinch both hands together and spread apart in Track to scale Volume or Brightness smoothly.",
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+            color = TextMuted
+        )
+    }
+}
+
+@Composable
+private fun LabLayerChip(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    activeColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        color = if (active) activeColor.copy(alpha = 0.16f) else SurfaceElevated,
+        shape = RoundedCornerShape(4.dp),
+        border = BorderStroke(1.dp, if (active) activeColor else HairlineBorder),
+        modifier = modifier.height(48.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (active) activeColor else TextMuted,
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = if (active) TextPrimary else TextSecondary
+            )
+        }
     }
 }

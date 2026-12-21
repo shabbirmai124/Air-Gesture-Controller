@@ -33,4 +33,5 @@
     <string name="camera_retry">Retry Camera</string>
     <string name="camera_use_sim">Use Simulation Bench</string>
     <string name="camera_framing_hint">Hold hand 30–70 cm from lens in good lighting</string>
+    <string name="cd_enter_pip">Enter compact Picture-in-Picture mode</string>
 </resources>

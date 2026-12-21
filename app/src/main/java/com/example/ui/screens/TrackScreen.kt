@@ -1,12 +1,19 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
 import android.util.Log
+import android.util.Range
 import android.util.Size
 import android.view.Surface
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
@@ -17,6 +24,8 @@ import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -45,16 +54,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.BrightnessHigh
+import androidx.compose.material.icons.rounded.BrightnessLow
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.CenterFocusStrong
+import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -100,12 +114,16 @@ import com.example.cv.EmptyFrameTelemetry
 import com.example.cv.HandTrackerEngine
 import com.example.cv.RawHandDetection
 import com.example.engine.ControlMode
+import com.example.engine.EngineState
 import com.example.engine.GestureFrameOutput
+import com.example.engine.GestureType
 import com.example.engine.SyntheticHandPoses
 import com.example.engine.SystemAction
 import com.example.ui.AirGestureUiState
 import com.example.ui.GestureViewModel
 import com.example.ui.components.HandSkeletonCanvas
+import com.example.ui.components.PinchMeterGauge
+import com.example.ui.components.StateMachineStepper
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TelemetryReadout
 import com.example.ui.theme.HairlineBorder
@@ -137,6 +155,8 @@ fun TrackScreen(
     viewModel: GestureViewModel,
     isExpandedLayout: Boolean,
     onNavigateToLab: () -> Unit,
+    onNavigateToMap: () -> Unit = {},
+    onEnterPip: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -182,6 +202,7 @@ fun TrackScreen(
     var hasTorchUnit by remember { mutableStateOf(false) }
     var torchEnabled by remember { mutableStateOf(false) }
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
+    var sensorFpsCap by remember { mutableIntStateOf(30) }
 
     val activeFrame: GestureFrameOutput? = if (uiState.useSimInTrack) {
         uiState.latestSimFrame
@@ -195,6 +216,16 @@ fun TrackScreen(
             showBanner.value = true
             delay(1600L)
             showBanner.value = false
+        }
+    }
+
+    // Expanding ripple animation triggered whenever an Air Pointer click fires
+    val clickRipple = remember { Animatable(0f) }
+    LaunchedEffect(uiState.clickRippleCounter) {
+        if (uiState.clickRippleCounter > 0) {
+            clickRipple.snapTo(0.01f)
+            clickRipple.animateTo(1f, animationSpec = tween(durationMillis = 360))
+            clickRipple.snapTo(0f)
         }
     }
 
@@ -243,7 +274,7 @@ fun TrackScreen(
                         !hasCameraPermission -> "NO PERM"
                         uiState.cameraError != null -> "ERROR"
                         !isCameraReady -> "INIT"
-                        else -> "CV · ${uiState.activeDelegate}"
+                        else -> "CV · ${uiState.activeDelegate} · ${sensorFpsCap}Hz"
                     }
                     val statusColor = when {
                         uiState.useSimInTrack -> StatusWarn
@@ -253,9 +284,16 @@ fun TrackScreen(
                     }
                     StatusPill(text = statusLabel, color = statusColor)
 
-                    // Armed tally-light button
+                    // Armed tally-light button (calls emergencyPause when armed to clear latches & torch)
                     Surface(
-                        onClick = { viewModel.updateConfig { it.copy(isArmed = !it.isArmed) } },
+                        onClick = {
+                            if (uiState.config.isArmed) {
+                                torchEnabled = false
+                                viewModel.emergencyPause()
+                            } else {
+                                viewModel.updateConfig { it.copy(isArmed = true) }
+                            }
+                        },
                         color = if (uiState.config.isArmed) SignalAccent.copy(alpha = 0.16f) else SurfaceElevated,
                         shape = RoundedCornerShape(4.dp),
                         border = BorderStroke(
@@ -313,6 +351,28 @@ fun TrackScreen(
                                 color = TextPrimary
                             )
                         }
+                    }
+                    IconButton(
+                        onClick = { viewModel.updateConfig { it.copy(activeZoneEnabled = !it.activeZoneEnabled) } },
+                        modifier = Modifier.testTag("active_zone_toggle_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CropFree,
+                            contentDescription = "Toggle Spatial Active Zone gate",
+                            tint = if (uiState.config.activeZoneEnabled) StatusOk else TextMuted,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onEnterPip,
+                        modifier = Modifier.testTag("pip_mode_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PictureInPictureAlt,
+                            contentDescription = stringResource(R.string.cd_enter_pip),
+                            tint = TextSecondary,
+                            modifier = Modifier.size(19.dp)
+                        )
                     }
                     if (!uiState.useSimInTrack && hasCameraPermission && !uiState.config.useFrontCamera && hasTorchUnit) {
                         IconButton(
@@ -383,6 +443,22 @@ fun TrackScreen(
                                     )
                                 }
                         ) {
+                            val liveControlActive = uiState.config.isArmed &&
+                                activeFrame?.isInActiveZone == true &&
+                                (uiState.config.controlMode == ControlMode.VOLUME || uiState.config.controlMode == ControlMode.BRIGHTNESS) &&
+                                (activeFrame.isPinchLatched || uiState.isPalmHeightVolumeActive || uiState.isSpanControlActive)
+                            val liveControlLabel = when {
+                                !liveControlActive -> null
+                                uiState.isSpanControlActive && uiState.config.controlMode == ControlMode.VOLUME -> "SPAN V"
+                                uiState.isSpanControlActive && uiState.config.controlMode == ControlMode.BRIGHTNESS -> "SPAN B"
+                                uiState.config.controlMode == ControlMode.VOLUME -> "VOL"
+                                else -> "BRT"
+                            }
+                            val liveControlPct = when {
+                                !liveControlActive -> null
+                                uiState.config.controlMode == ControlMode.VOLUME -> uiState.systemSnapshot.volumePercent
+                                else -> uiState.systemSnapshot.brightnessPercent
+                            }
                             HandSkeletonCanvas(
                                 frame = uiState.latestSimFrame,
                                 frameDimensions = uiState.frameDimensions,
@@ -392,6 +468,21 @@ fun TrackScreen(
                                 showLandmarkIndices = uiState.config.showLandmarkIndices,
                                 showRawGhost = uiState.simControls.showRawOverlay,
                                 showGridBackdrop = true,
+                                activeZoneEnabled = uiState.config.activeZoneEnabled,
+                                activeZoneLeft = uiState.config.activeZoneLeft,
+                                activeZoneTop = uiState.config.activeZoneTop,
+                                activeZoneRight = uiState.config.activeZoneRight,
+                                activeZoneBottom = uiState.config.activeZoneBottom,
+                                showAirPointer = uiState.config.controlMode == ControlMode.CURSOR && activeFrame?.metrics != null,
+                                cursorX = uiState.systemSnapshot.cursorX,
+                                cursorY = uiState.systemSnapshot.cursorY,
+                                isPointerClicking = activeFrame?.isPinchLatched == true,
+                                clickRippleProgress = clickRipple.value,
+                                activeControlLabel = liveControlLabel,
+                                activeControlPercent = liveControlPct,
+                                airTargets = if (uiState.config.controlMode == ControlMode.CURSOR && uiState.config.isArmed) GestureViewModel.AIR_POINTER_TARGETS else emptyList(),
+                                hoveredAirTargetIndex = uiState.hoveredAirTargetIndex,
+                                airTargetDwellProgress = uiState.airTargetDwellProgress,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -414,8 +505,25 @@ fun TrackScreen(
                             },
                             onError = viewModel::setCameraError,
                             onResetTracker = viewModel::resetCameraTracker,
+                            onFpsCapNegotiated = { cap -> sensorFpsCap = cap },
                             modifier = Modifier.fillMaxSize()
                         )
+                        val liveControlActive = uiState.config.isArmed &&
+                            activeFrame?.isInActiveZone == true &&
+                            (uiState.config.controlMode == ControlMode.VOLUME || uiState.config.controlMode == ControlMode.BRIGHTNESS) &&
+                            (activeFrame.isPinchLatched || uiState.isPalmHeightVolumeActive || uiState.isSpanControlActive)
+                        val liveControlLabel = when {
+                            !liveControlActive -> null
+                            uiState.isSpanControlActive && uiState.config.controlMode == ControlMode.VOLUME -> "SPAN V"
+                            uiState.isSpanControlActive && uiState.config.controlMode == ControlMode.BRIGHTNESS -> "SPAN B"
+                            uiState.config.controlMode == ControlMode.VOLUME -> "VOL"
+                            else -> "BRT"
+                        }
+                        val liveControlPct = when {
+                            !liveControlActive -> null
+                            uiState.config.controlMode == ControlMode.VOLUME -> uiState.systemSnapshot.volumePercent
+                            else -> uiState.systemSnapshot.brightnessPercent
+                        }
                         HandSkeletonCanvas(
                             frame = uiState.latestCameraFrame,
                             frameDimensions = uiState.frameDimensions,
@@ -424,6 +532,21 @@ fun TrackScreen(
                             showBoundingBox = uiState.config.showBoundingBox,
                             showLandmarkIndices = uiState.config.showLandmarkIndices,
                             showRawGhost = false,
+                            activeZoneEnabled = uiState.config.activeZoneEnabled,
+                            activeZoneLeft = uiState.config.activeZoneLeft,
+                            activeZoneTop = uiState.config.activeZoneTop,
+                            activeZoneRight = uiState.config.activeZoneRight,
+                            activeZoneBottom = uiState.config.activeZoneBottom,
+                            showAirPointer = uiState.config.controlMode == ControlMode.CURSOR && activeFrame?.metrics != null,
+                            cursorX = uiState.systemSnapshot.cursorX,
+                            cursorY = uiState.systemSnapshot.cursorY,
+                            isPointerClicking = activeFrame?.isPinchLatched == true,
+                            clickRippleProgress = clickRipple.value,
+                            activeControlLabel = liveControlLabel,
+                            activeControlPercent = liveControlPct,
+                            airTargets = if (uiState.config.controlMode == ControlMode.CURSOR && uiState.config.isArmed) GestureViewModel.AIR_POINTER_TARGETS else emptyList(),
+                            hoveredAirTargetIndex = uiState.hoveredAirTargetIndex,
+                            airTargetDwellProgress = uiState.airTargetDwellProgress,
                             modifier = Modifier.fillMaxSize()
                         )
 
@@ -500,6 +623,20 @@ fun TrackScreen(
                     }
                 }
 
+                // Docked vertical Pinch Meter gauge on right edge of viewport
+                if (uiState.useSimInTrack || hasCameraPermission) {
+                    PinchMeterGauge(
+                        pinchRatio = activeFrame?.metrics?.pinchRatio,
+                        engageThreshold = uiState.config.pinchEngageThreshold,
+                        releaseThreshold = uiState.config.pinchReleaseThreshold,
+                        isLatched = activeFrame?.isPinchLatched == true,
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 10.dp)
+                            .height(168.dp)
+                    )
+                }
+
                 // Minimal committed action toast centered at top of viewport
                 androidx.compose.animation.AnimatedVisibility(
                     visible = showBanner.value && uiState.lastBannerMessage.isNotBlank(),
@@ -570,7 +707,16 @@ fun TrackScreen(
                 ) {
                     TelemetryReadout("FPS", activeFrame?.let { if (it.fps > 0f) "${it.fps.toInt()}" else "--" } ?: "--", modifier = Modifier.weight(1f))
                     TelemetryReadout("LATENCY", activeFrame?.let { if (it.inferenceLatencyMs > 0f) "${"%.1f".format(it.inferenceLatencyMs)}ms" else "--" } ?: "--", modifier = Modifier.weight(1.2f))
-                    TelemetryReadout("HAND", activeFrame?.handedness?.uppercase()?.take(1) ?: "-", modifier = Modifier.weight(0.8f))
+                    TelemetryReadout(
+                        "HAND",
+                        when {
+                            (activeFrame?.handCount ?: 0) >= 2 -> "L+R"
+                            activeFrame != null -> activeFrame.handedness.uppercase().take(1)
+                            else -> "-"
+                        },
+                        valueColor = if ((activeFrame?.handCount ?: 0) >= 2) StatusOk else TextPrimary,
+                        modifier = Modifier.weight(0.9f)
+                    )
                     TelemetryReadout(
                         "CONF",
                         activeFrame?.let { "${(it.confidence * 100).toInt()}%" } ?: "--",
@@ -604,6 +750,7 @@ fun TrackScreen(
                 uiState = uiState,
                 activeFrame = activeFrame,
                 viewModel = viewModel,
+                onNavigateToMap = onNavigateToMap,
                 modifier = Modifier.weight(0.85f).fillMaxHeight()
             )
         }
@@ -619,6 +766,7 @@ fun TrackScreen(
                 uiState = uiState,
                 activeFrame = activeFrame,
                 viewModel = viewModel,
+                onNavigateToMap = onNavigateToMap,
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -630,15 +778,20 @@ private fun TrackControlDeck(
     uiState: AirGestureUiState,
     activeFrame: GestureFrameOutput?,
     viewModel: GestureViewModel,
+    onNavigateToMap: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val activeGesture = activeFrame?.stableGesture ?: GestureType.NONE
+    val activeMappedAction = uiState.config.mappings[activeGesture] ?: SystemAction.NONE
+    val isLiveAction = activeGesture != GestureType.NONE && activeMappedAction != SystemAction.NONE
+
     Column(
         modifier = modifier
             .background(SlateSurface)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Active Gesture Readout + Debounce Indicator
+        // Studio two-column readout: Detected Gesture → Live Mapped Command
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -659,13 +812,57 @@ private fun TrackControlDeck(
                 )
             }
             if ((activeFrame?.cooldownRemainingMs ?: 0L) > 0L) {
-                Text(
-                    text = "CD ${activeFrame?.cooldownRemainingMs}ms",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = StatusWarn
-                )
+                Surface(
+                    color = StatusWarn.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(4.dp),
+                    border = BorderStroke(1.dp, StatusWarn.copy(alpha = 0.55f))
+                ) {
+                    Text(
+                        text = "LOCK ${activeFrame?.cooldownRemainingMs}ms",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = StatusWarn,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                    )
+                }
+            } else {
+                Surface(
+                    color = if (isLiveAction) SignalAccent.copy(alpha = 0.16f) else ObsidianBg,
+                    shape = RoundedCornerShape(4.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isLiveAction) SignalAccent else HairlineBorder
+                    ),
+                    modifier = Modifier.testTag("live_mapped_action_badge")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(if (isLiveAction) SignalAccent else TextMuted)
+                        )
+                        Text(
+                            text = if (activeGesture == GestureType.NONE) {
+                                "READY"
+                            } else {
+                                "→ ${activeMappedAction.shortCode}"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (isLiveAction) TextPrimary else TextMuted
+                        )
+                    }
+                }
             }
         }
+
+        StateMachineStepper(
+            activeState = activeFrame?.engineState ?: EngineState.IDLE,
+            retractionLockMs = activeFrame?.retractionLockRemainingMs ?: 0L
+        )
 
         LinearProgressIndicator(
             progress = { activeFrame?.debounceProgress ?: 0f },
@@ -699,7 +896,12 @@ private fun TrackControlDeck(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
-                            text = mode.label.uppercase(),
+                            text = when (mode) {
+                                ControlMode.MEDIA -> "SOUND"
+                                ControlMode.VOLUME -> "VOLUME"
+                                ControlMode.BRIGHTNESS -> "BRIGHT"
+                                ControlMode.CURSOR -> "POINTER"
+                            },
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
                             ),
@@ -714,175 +916,519 @@ private fun TrackControlDeck(
         val snap = uiState.systemSnapshot
         when (uiState.config.controlMode) {
             ControlMode.MEDIA -> {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(6.dp))
                         .background(SurfaceElevated)
                         .border(1.dp, HairlineBorder, RoundedCornerShape(6.dp))
                         .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = DEMO_TRACK_TITLES.getOrElse(snap.trackIndex) { DEMO_TRACK_TITLES.first() },
-                            style = MaterialTheme.typography.titleSmall,
-                            color = TextPrimary
-                        )
-                        Text(
-                            text = if (snap.isPlaying) "Playing" else "Paused",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (snap.isPlaying) StatusOk else TextMuted
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = { viewModel.manualExecute(SystemAction.PREV_TRACK) },
-                            modifier = Modifier.testTag("media_prev_button")
-                        ) {
-                            Icon(Icons.Rounded.SkipPrevious, stringResource(R.string.cd_prev_track), tint = TextSecondary)
-                        }
-                        IconButton(
-                            onClick = { viewModel.manualExecute(SystemAction.TOGGLE_PLAY_PAUSE) },
-                            modifier = Modifier.testTag("media_play_pause_button")
-                        ) {
-                            Icon(
-                                imageVector = if (snap.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = stringResource(R.string.cd_play_pause),
-                                tint = SignalAccent
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = DEMO_TRACK_TITLES.getOrElse(snap.trackIndex) { DEMO_TRACK_TITLES.first() },
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = if (snap.isMuted) "Muted" else if (snap.isPlaying) "Playing" else "Paused",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (snap.isMuted) StatusAlert else if (snap.isPlaying) StatusOk else TextMuted
                             )
                         }
-                        IconButton(
-                            onClick = { viewModel.manualExecute(SystemAction.NEXT_TRACK) },
-                            modifier = Modifier.testTag("media_next_button")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { viewModel.manualExecute(SystemAction.OPEN_MUSIC_APP) },
+                                modifier = Modifier.testTag("open_music_app_button")
+                            ) {
+                                Icon(Icons.Rounded.LibraryMusic, "Open Music App", tint = TextSecondary, modifier = Modifier.size(20.dp))
+                            }
+                            IconButton(
+                                onClick = { viewModel.manualExecute(SystemAction.PREV_TRACK) },
+                                modifier = Modifier.testTag("media_prev_button")
+                            ) {
+                                Icon(Icons.Rounded.SkipPrevious, stringResource(R.string.cd_prev_track), tint = TextSecondary)
+                            }
+                            IconButton(
+                                onClick = { viewModel.manualExecute(SystemAction.TOGGLE_PLAY_PAUSE) },
+                                modifier = Modifier.testTag("media_play_pause_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (snap.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = stringResource(R.string.cd_play_pause),
+                                    tint = SignalAccent
+                                )
+                            }
+                            IconButton(
+                                onClick = { viewModel.manualExecute(SystemAction.NEXT_TRACK) },
+                                modifier = Modifier.testTag("media_next_button")
+                            ) {
+                                Icon(Icons.Rounded.SkipNext, stringResource(R.string.cd_next_track), tint = TextSecondary)
+                            }
+                            IconButton(
+                                onClick = { viewModel.manualExecute(SystemAction.MEDIA_STOP) },
+                                modifier = Modifier.testTag("media_stop_button")
+                            ) {
+                                Icon(Icons.Rounded.Stop, "Stop and close media", tint = TextSecondary, modifier = Modifier.size(20.dp))
+                            }
+                            IconButton(
+                                onClick = { viewModel.manualExecute(SystemAction.TOGGLE_MUTE) },
+                                modifier = Modifier.testTag("media_mute_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (snap.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                    contentDescription = stringResource(R.string.cd_mute_toggle),
+                                    tint = if (snap.isMuted) StatusAlert else TextSecondary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Palm play/pause · Swipe ←/→ track · Fist mute",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Surface(
+                            onClick = {
+                                viewModel.updateMapping(GestureType.HAND_EXPAND, SystemAction.OPEN_MUSIC_APP)
+                                viewModel.updateMapping(GestureType.HAND_CONTRACT, SystemAction.MEDIA_STOP)
+                            },
+                            color = ObsidianBg,
+                            shape = RoundedCornerShape(4.dp),
+                            border = BorderStroke(1.dp, HairlineBorder),
+                            modifier = Modifier.height(48.dp).testTag("bind_expand_media_button")
                         ) {
-                            Icon(Icons.Rounded.SkipNext, stringResource(R.string.cd_next_track), tint = TextSecondary)
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+                                Text(
+                                    text = "EXPD/CNTR→MEDIA",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = SignalAccent
+                                )
+                            }
                         }
                     }
                 }
             }
 
             ControlMode.VOLUME -> {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(6.dp))
                         .background(SurfaceElevated)
                         .border(1.dp, HairlineBorder, RoundedCornerShape(6.dp))
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
-                    IconButton(
-                        onClick = { viewModel.manualExecute(SystemAction.TOGGLE_MUTE) },
-                        modifier = Modifier.testTag("volume_mute_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = if (snap.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                            contentDescription = stringResource(R.string.cd_mute_toggle),
-                            tint = if (snap.isMuted) StatusAlert else TextPrimary,
-                            modifier = Modifier.size(20.dp)
+                        IconButton(
+                            onClick = { viewModel.manualExecute(SystemAction.TOGGLE_MUTE) },
+                            modifier = Modifier.testTag("volume_mute_button")
+                        ) {
+                            Icon(
+                                imageVector = if (snap.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                contentDescription = stringResource(R.string.cd_mute_toggle),
+                                tint = if (snap.isMuted) StatusAlert else TextPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Slider(
+                            value = snap.volumePercent.toFloat(),
+                            onValueChange = { viewModel.manualSetVolume(it.toInt()) },
+                            valueRange = 0f..100f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = TextPrimary,
+                                activeTrackColor = SignalAccent,
+                                inactiveTrackColor = ObsidianBg
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("volume_slider")
+                        )
+                        Text(
+                            text = "${snap.volumePercent}%",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = TextPrimary,
+                            modifier = Modifier.width(46.dp).padding(end = 6.dp),
+                            textAlign = TextAlign.End
                         )
                     }
-                    Slider(
-                        value = snap.volumePercent.toFloat(),
-                        onValueChange = { viewModel.manualSetVolume(it.toInt()) },
-                        valueRange = 0f..100f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = TextPrimary,
-                            activeTrackColor = SignalAccent,
-                            inactiveTrackColor = ObsidianBg
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("volume_slider")
-                    )
-                    Text(
-                        text = "${snap.volumePercent}%",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = TextPrimary,
-                        modifier = Modifier.width(46.dp).padding(end = 6.dp),
-                        textAlign = TextAlign.End
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 6.dp, bottom = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Thumb–Index span · Hand ↑/↓ · Fist mute",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Surface(
+                            onClick = {
+                                viewModel.updateConfig { it.copy(palmHeightVolumeEnabled = !it.palmHeightVolumeEnabled) }
+                            },
+                            color = if (uiState.config.palmHeightVolumeEnabled) SignalAccent.copy(alpha = 0.16f) else ObsidianBg,
+                            shape = RoundedCornerShape(4.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (uiState.config.palmHeightVolumeEnabled) SignalAccent else HairlineBorder
+                            ),
+                            modifier = Modifier.height(48.dp).testTag("toggle_palm_height_volume_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+                                Text(
+                                    text = if (uiState.config.palmHeightVolumeEnabled) "UP/DN ON" else "UP/DN OFF",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = if (uiState.config.palmHeightVolumeEnabled) TextPrimary else TextMuted
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
             ControlMode.BRIGHTNESS -> {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(6.dp))
                         .background(SurfaceElevated)
                         .border(1.dp, HairlineBorder, RoundedCornerShape(6.dp))
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 4.dp, vertical = 4.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.BrightnessHigh,
-                        contentDescription = stringResource(R.string.cd_window_brightness),
-                        tint = TextPrimary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Slider(
-                        value = snap.brightnessPercent.toFloat(),
-                        onValueChange = { viewModel.manualSetBrightness(it.toInt()) },
-                        valueRange = 5f..100f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = TextPrimary,
-                            activeTrackColor = TextPrimary,
-                            inactiveTrackColor = ObsidianBg
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("brightness_slider")
-                    )
-                    Text(
-                        text = "${snap.brightnessPercent}%",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = TextPrimary,
-                        modifier = Modifier.width(46.dp),
-                        textAlign = TextAlign.End
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = { viewModel.manualExecute(SystemAction.BRIGHTNESS_DOWN) },
+                            modifier = Modifier.testTag("brightness_down_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.BrightnessLow,
+                                contentDescription = "Decrease brightness 15%",
+                                tint = TextSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Slider(
+                            value = snap.brightnessPercent.toFloat(),
+                            onValueChange = { viewModel.manualSetBrightness(it.toInt()) },
+                            valueRange = 5f..100f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = TextPrimary,
+                                activeTrackColor = TextPrimary,
+                                inactiveTrackColor = ObsidianBg
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("brightness_slider")
+                        )
+                        IconButton(
+                            onClick = { viewModel.manualExecute(SystemAction.BRIGHTNESS_UP) },
+                            modifier = Modifier.testTag("brightness_up_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.BrightnessHigh,
+                                contentDescription = "Increase brightness 15%",
+                                tint = SignalAccent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Text(
+                            text = "${snap.brightnessPercent}%",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = TextPrimary,
+                            modifier = Modifier.width(44.dp).padding(end = 6.dp),
+                            textAlign = TextAlign.End
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 6.dp, bottom = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Thumb–Index span · Pinch ↑/↓ · 3-finger +15%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Surface(
+                            onClick = {
+                                viewModel.updateMapping(GestureType.HAND_EXPAND, SystemAction.BRIGHTNESS_UP)
+                                viewModel.updateMapping(GestureType.HAND_CONTRACT, SystemAction.BRIGHTNESS_DOWN)
+                            },
+                            color = ObsidianBg,
+                            shape = RoundedCornerShape(4.dp),
+                            border = BorderStroke(1.dp, HairlineBorder),
+                            modifier = Modifier.height(48.dp).testTag("bind_expand_brightness_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+                                Text(
+                                    text = "EXPD/CNTR→BRT",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = SignalAccent
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
             ControlMode.CURSOR -> {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(6.dp))
                         .background(SurfaceElevated)
                         .border(1.dp, HairlineBorder, RoundedCornerShape(6.dp))
                         .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Icon(Icons.Rounded.CenterFocusStrong, contentDescription = stringResource(R.string.cd_air_cursor), tint = TextSecondary, modifier = Modifier.size(18.dp))
-                        Column {
-                            Text(
-                                text = "X ${"%.2f".format(snap.cursorX)}  Y ${"%.2f".format(snap.cursorY)}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = TextPrimary
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(
+                                Icons.Rounded.CenterFocusStrong,
+                                contentDescription = stringResource(R.string.cd_air_cursor),
+                                tint = if (activeFrame?.isPinchLatched == true) SignalAccent else StatusOk,
+                                modifier = Modifier.size(18.dp)
                             )
-                            Text(
-                                text = "Clicks ${snap.cursorClickCount} · Scroll ${snap.scrollPosition}%",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextMuted
-                            )
+                            Column {
+                                Text(
+                                    text = "X ${"%.2f".format(snap.cursorX)}  Y ${"%.2f".format(snap.cursorY)}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = "Clicks ${snap.cursorClickCount} · Scroll ${snap.scrollPosition}%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextMuted
+                                )
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(
+                                onClick = { viewModel.manualExecute(SystemAction.SCROLL_UP) },
+                                shape = RoundedCornerShape(4.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                border = BorderStroke(1.dp, HairlineBorder),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("cursor_scroll_up_button")
+                            ) {
+                                Text("↑", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = TextSecondary)
+                            }
+                            OutlinedButton(
+                                onClick = { viewModel.manualExecute(SystemAction.SCROLL_DOWN) },
+                                shape = RoundedCornerShape(4.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                border = BorderStroke(1.dp, HairlineBorder),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("cursor_scroll_down_button")
+                            ) {
+                                Text("↓", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = TextSecondary)
+                            }
+                            OutlinedButton(
+                                onClick = { viewModel.manualExecute(SystemAction.CURSOR_CLICK) },
+                                shape = RoundedCornerShape(4.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp),
+                                border = BorderStroke(1.dp, SignalAccent.copy(alpha = 0.6f)),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("cursor_click_test_button")
+                            ) {
+                                Text("CLICK", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = TextPrimary)
+                            }
                         }
                     }
-                    OutlinedButton(
-                        onClick = { viewModel.manualExecute(SystemAction.CURSOR_CLICK) },
-                        shape = RoundedCornerShape(4.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp),
-                        border = BorderStroke(1.dp, HairlineBorder),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("cursor_click_test_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("CLICK", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = TextPrimary)
+                        Surface(
+                            onClick = {
+                                viewModel.updateConfig {
+                                    it.copy(globalIndexPointerEnabled = !it.globalIndexPointerEnabled)
+                                }
+                            },
+                            color = if (uiState.config.globalIndexPointerEnabled) StatusOk.copy(alpha = 0.16f) else ObsidianBg,
+                            shape = RoundedCornerShape(4.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (uiState.config.globalIndexPointerEnabled) StatusOk else HairlineBorder
+                            ),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("toggle_global_index_pointer_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = if (uiState.config.globalIndexPointerEnabled) "IDX PTR: ON" else "IDX PTR: OFF",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = if (uiState.config.globalIndexPointerEnabled) StatusOk else TextSecondary
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = {
+                                viewModel.updateConfig {
+                                    it.copy(pointerDwellClickEnabled = !it.pointerDwellClickEnabled)
+                                }
+                            },
+                            color = if (uiState.config.pointerDwellClickEnabled) SignalAccent.copy(alpha = 0.16f) else ObsidianBg,
+                            shape = RoundedCornerShape(4.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (uiState.config.pointerDwellClickEnabled) SignalAccent else HairlineBorder
+                            ),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("toggle_pointer_dwell_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = if (uiState.config.pointerDwellClickEnabled) "DWELL: 750ms" else "DWELL: OFF",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = if (uiState.config.pointerDwellClickEnabled) TextPrimary else TextMuted
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = if (uiState.config.globalIndexPointerEnabled) {
+                            "Point index finger at ANY button · Hold steady or pinch to click"
+                        } else {
+                            "Aim at PREV/PLAY/NEXT/MUTE/VOL+/BRT+ or enable IDX PTR above"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextMuted
+                    )
+                }
+            }
+        }
+        // Live Action Map Command Console — dynamically synced to user's Action Map
+        val mappedEntries = remember(uiState.config.mappings) {
+            GestureType.mappableGestures.mapNotNull { g ->
+                val act = uiState.config.mappings[g] ?: SystemAction.NONE
+                if (act == SystemAction.NONE) null else g to act
+            }
+        }
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            item(key = "auto_hands_free") {
+                val isAutoOn = uiState.config.isArmed &&
+                    uiState.config.globalIndexPointerEnabled &&
+                    uiState.config.pointerDwellClickEnabled &&
+                    !uiState.config.autoSleepEnabled
+                Surface(
+                    onClick = { viewModel.toggleFullHandsFreeAutomation() },
+                    color = if (isAutoOn) StatusOk.copy(alpha = 0.18f) else ObsidianBg,
+                    shape = RoundedCornerShape(4.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isAutoOn) StatusOk else SignalAccent.copy(alpha = 0.65f)
+                    ),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("auto_hands_free_button")
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 10.dp)
+                    ) {
+                        Text(
+                            text = if (isAutoOn) "AUTO ON" else "AUTO OFF",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (isAutoOn) StatusOk else SignalAccent
+                        )
+                        Text(
+                            text = "FULL CTRL",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                            color = TextPrimary
+                        )
+                    }
+                }
+            }
+            items(mappedEntries, key = { it.first.name }) { (gesture, action) ->
+                val isCurrent = gesture == activeGesture
+                Surface(
+                    onClick = { viewModel.triggerQuickTestAction(gesture) },
+                    color = if (isCurrent) SignalAccent.copy(alpha = 0.16f) else ObsidianBg,
+                    shape = RoundedCornerShape(4.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isCurrent) SignalAccent else HairlineBorder
+                    ),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("live_cmd_${gesture.name.lowercase()}")
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 10.dp)
+                    ) {
+                        Text(
+                            text = gesture.shortLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (isCurrent) SignalAccent else TextMuted
+                        )
+                        Text(
+                            text = action.shortCode,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                            color = if (isCurrent) TextPrimary else TextSecondary
+                        )
+                    }
+                }
+            }
+            item {
+                Surface(
+                    onClick = onNavigateToMap,
+                    color = SurfaceElevated,
+                    shape = RoundedCornerShape(4.dp),
+                    border = BorderStroke(1.dp, HairlineBorder),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("track_edit_map_button")
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    ) {
+                        Text(
+                            text = "MAP",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = "EDIT",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SignalAccent
+                        )
                     }
                 }
             }
@@ -1062,6 +1608,7 @@ private fun CameraHandPreview(
     onCameraReadyChanged: (ready: Boolean, camera: Camera?, hasFlash: Boolean) -> Unit,
     onError: (String?) -> Unit,
     onResetTracker: () -> Unit,
+    onFpsCapNegotiated: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1080,7 +1627,7 @@ private fun CameraHandPreview(
     val previewView = remember {
         PreviewView(context).apply {
             scaleType = PreviewView.ScaleType.FILL_CENTER
-            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            implementationMode = PreviewView.ImplementationMode.PERFORMANCE
         }
     }
 
@@ -1169,7 +1716,7 @@ private fun CameraHandPreview(
                     .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
                     .setResolutionStrategy(
                         ResolutionStrategy(
-                            Size(640, 480),
+                            Size(320, 240),
                             ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
                         )
                     )
@@ -1181,20 +1728,39 @@ private fun CameraHandPreview(
                     MirrorMode.MIRROR_MODE_OFF
                 }
 
-                val preview = Preview.Builder()
+                // Device-adaptive high-FPS Camera2 target range negotiation (up to 120 FPS where supported)
+                val targetFpsRange = selectBestHardwareFpsRange(context, activeIsFront)
+                val fpsCap = targetFpsRange?.upper ?: 30
+                mainExecutor.execute { onFpsCapNegotiated(fpsCap) }
+
+                val previewBuilder = Preview.Builder()
                     .setResolutionSelector(sharedAspectSelector)
                     .setTargetRotation(targetRotation)
                     .setMirrorMode(previewMirrorMode)
+                if (targetFpsRange != null) {
+                    runCatching {
+                        Camera2Interop.Extender(previewBuilder)
+                            .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, targetFpsRange)
+                    }
+                }
+                val preview = previewBuilder
                     .build()
                     .also {
                         it.surfaceProvider = previewView.surfaceProvider
                     }
 
-                val analysis = ImageAnalysis.Builder()
+                val analysisBuilder = ImageAnalysis.Builder()
                     .setResolutionSelector(analysisResSelector)
                     .setTargetRotation(targetRotation)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                if (targetFpsRange != null) {
+                    runCatching {
+                        Camera2Interop.Extender(analysisBuilder)
+                            .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, targetFpsRange)
+                    }
+                }
+                val analysis = analysisBuilder
                     .build()
                     .also { imageAnalysis ->
                         imageAnalysis.setAnalyzer(analyzerExecutor) { proxy ->
@@ -1230,4 +1796,30 @@ private fun CameraHandPreview(
     }
 
     AndroidView(factory = { previewView }, modifier = modifier)
+}
+
+/**
+ * Selects the highest real Camera2 target FPS range up to 120 FPS supported by this device.
+ * Prefers highest ceiling <= 120 FPS, breaking ties with the highest lower bound for low latency.
+ */
+private fun selectBestHardwareFpsRange(context: Context, isFrontCamera: Boolean): Range<Int>? {
+    return runCatching {
+        val manager = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return null
+        val targetFacing = if (isFrontCamera) {
+            CameraCharacteristics.LENS_FACING_FRONT
+        } else {
+            CameraCharacteristics.LENS_FACING_BACK
+        }
+        val camId = manager.cameraIdList.firstOrNull { id ->
+            manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == targetFacing
+        } ?: manager.cameraIdList.firstOrNull() ?: return null
+
+        val ranges = manager.getCameraCharacteristics(camId)
+            .get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+            ?.filter { it.upper <= 120 && it.upper >= 15 }
+            ?.takeIf { it.isNotEmpty() }
+            ?: return null
+
+        ranges.maxWithOrNull(compareBy<Range<Int>>({ it.upper }, { it.lower }))
+    }.getOrNull()
 }

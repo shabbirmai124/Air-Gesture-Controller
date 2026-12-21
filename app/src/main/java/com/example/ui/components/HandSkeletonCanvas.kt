@@ -6,7 +6,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -21,11 +23,13 @@ import com.example.cv.FrameDimensions
 import com.example.engine.GestureFrameOutput
 import com.example.engine.HandConnections
 import com.example.engine.Vec3
+import com.example.ui.AirPointerTarget
 import com.example.ui.theme.SignalAccent
 import com.example.ui.theme.SkeletonBone
 import com.example.ui.theme.SkeletonGhost
 import com.example.ui.theme.SkeletonPalm
 import com.example.ui.theme.StatusOk
+import com.example.ui.theme.StatusWarn
 import com.example.ui.theme.TextPrimary
 
 /**
@@ -43,7 +47,22 @@ fun HandSkeletonCanvas(
     showLandmarkIndices: Boolean,
     showRawGhost: Boolean,
     modifier: Modifier = Modifier,
-    showGridBackdrop: Boolean = false
+    showGridBackdrop: Boolean = false,
+    activeZoneEnabled: Boolean = false,
+    activeZoneLeft: Float = 0.12f,
+    activeZoneTop: Float = 0.28f,
+    activeZoneRight: Float = 0.88f,
+    activeZoneBottom: Float = 0.94f,
+    showAirPointer: Boolean = false,
+    cursorX: Float = 0.5f,
+    cursorY: Float = 0.5f,
+    isPointerClicking: Boolean = false,
+    clickRippleProgress: Float = 0f,
+    activeControlLabel: String? = null,
+    activeControlPercent: Int? = null,
+    airTargets: List<AirPointerTarget> = emptyList(),
+    hoveredAirTargetIndex: Int? = null,
+    airTargetDwellProgress: Float = 0f
 ) {
     val indexPaint = remember {
         Paint().apply {
@@ -101,8 +120,6 @@ fun HandSkeletonCanvas(
             drawLine(crossColor, Offset(cx, cy - 12f), Offset(cx, cy + 12f), strokeWidth = 1.2f)
         }
 
-        if (frame == null || frame.smoothedLandmarks.size != 21) return@Canvas
-
         fun mapPt(pt: Vec3): Offset {
             return if (useFillCenterCrop) {
                 CoordinateMapper.toCanvasOffset(pt, w, h, frameDimensions, applyMirror = false)
@@ -110,6 +127,51 @@ fun HandSkeletonCanvas(
                 CoordinateMapper.toFitCanvasOffset(pt, w, h, paddingPx = 14.dp.toPx())
             }
         }
+
+        // 0. Optional ergonomic Spatial Active Zone dashed frame
+        if (activeZoneEnabled) {
+            val zTl = mapPt(Vec3(activeZoneLeft, activeZoneTop))
+            val zBr = mapPt(Vec3(activeZoneRight, activeZoneBottom))
+            val zLeft = minOf(zTl.x, zBr.x).coerceIn(4f, w - 12f)
+            val zTop = minOf(zTl.y, zBr.y).coerceIn(4f, h - 12f)
+            val zRight = maxOf(zTl.x, zBr.x).coerceIn(zLeft + 16f, w - 4f)
+            val zBottom = maxOf(zTl.y, zBr.y).coerceIn(zTop + 16f, h - 4f)
+            val hasHand = frame?.metrics != null
+            val inZone = frame?.isInActiveZone ?: true
+            val zoneColor = when {
+                hasHand && inZone -> StatusOk.copy(alpha = 0.65f)
+                hasHand && !inZone -> StatusWarn.copy(alpha = 0.80f)
+                else -> Color(0x559A9AA3)
+            }
+            drawRoundRect(
+                color = zoneColor,
+                topLeft = Offset(zLeft, zTop),
+                size = Size(zRight - zLeft, zBottom - zTop),
+                cornerRadius = CornerRadius(12f, 12f),
+                style = Stroke(
+                    width = 2.0f,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f))
+                )
+            )
+            bracketLabelPaint.color = when {
+                hasHand && inZone -> android.graphics.Color.argb(210, 47, 168, 110)
+                hasHand && !inZone -> android.graphics.Color.argb(230, 212, 154, 26)
+                else -> android.graphics.Color.argb(150, 154, 154, 163)
+            }
+            val zoneLabel = when {
+                hasHand && !inZone -> "OUT OF ZONE"
+                else -> "ACTIVE ZONE"
+            }
+            drawContext.canvas.nativeCanvas.drawText(
+                zoneLabel,
+                zLeft + 10f,
+                (zTop + 22f).coerceAtMost(h - 8f),
+                bracketLabelPaint
+            )
+            bracketLabelPaint.color = android.graphics.Color.argb(180, 200, 200, 208)
+        }
+
+        if (frame == null || frame.smoothedLandmarks.size != 21) return@Canvas
 
         // 1. Swipe motion trajectory (clean crisp hairline path)
         val trail = frame.swipe.trailPoints
@@ -249,6 +311,202 @@ fun HandSkeletonCanvas(
                     )
                 }
             }
+
+            // 7. Radial hold/debounce progress ring centered on Middle_MCP (landmark 9)
+            if (frame.debounceProgress in 0.12f..0.99f && frame.rawGesture != frame.stableGesture && frame.isInActiveZone) {
+                val anchor = pts[9]
+                val ringRadius = 24.dp.toPx()
+                val ringTopLeft = Offset(anchor.x - ringRadius, anchor.y - ringRadius)
+                val ringSize = Size(ringRadius * 2f, ringRadius * 2f)
+                drawArc(
+                    color = Color(0x660D0D0F),
+                    startAngle = -90f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = ringTopLeft,
+                    size = ringSize,
+                    style = Stroke(width = 5f, cap = StrokeCap.Round)
+                )
+                drawArc(
+                    color = if (frame.debounceProgress >= 0.75f) StatusOk else StatusWarn,
+                    startAngle = -90f,
+                    sweepAngle = frame.debounceProgress * 360f,
+                    useCenter = false,
+                    topLeft = ringTopLeft,
+                    size = ringSize,
+                    style = Stroke(width = 4.5f, cap = StrokeCap.Round)
+                )
+            }
+
+            // 8. Secondary hand 21-point skeleton + dual-palm span readout when both hands are visible
+            if (frame.secondaryLandmarks.size == 21) {
+                val secPts = frame.secondaryLandmarks.map { mapPt(it) }
+                // Delicate span line connecting both hands' Middle_MCP (landmark 9)
+                drawLine(
+                    color = StatusOk.copy(alpha = 0.55f),
+                    start = pts[9],
+                    end = secPts[9],
+                    strokeWidth = 1.8f,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))
+                )
+                for ((finger, edges) in HandConnections.BONE_GROUPS) {
+                    val secColor = if (finger == null) StatusOk.copy(alpha = 0.45f) else StatusOk.copy(alpha = 0.85f)
+                    val secStroke = if (finger == null) 1.6f else 2.2f
+                    for ((a, b) in edges) {
+                        drawLine(
+                            color = secColor,
+                            start = secPts[a],
+                            end = secPts[b],
+                            strokeWidth = secStroke,
+                            cap = StrokeCap.Round
+                        )
+                    }
+                }
+                for (idx in secPts.indices) {
+                    val sp = secPts[idx]
+                    val isTip = idx in HandConnections.ALL_FINGERTIP_INDICES
+                    drawCircle(Color(0xFF0D0D0F), radius = if (isTip) 5.5f else 3.6f, center = sp)
+                    drawCircle(StatusOk.copy(alpha = if (isTip) 0.95f else 0.75f), radius = if (isTip) 3.8f else 2.2f, center = sp)
+                }
+                if (frame.secondaryHandedness.isNotBlank()) {
+                    bracketLabelPaint.color = android.graphics.Color.argb(220, 47, 168, 110)
+                    drawContext.canvas.nativeCanvas.drawText(
+                        frame.secondaryHandedness.take(1),
+                        secPts[0].x - 6f,
+                        (secPts[0].y + 22f).coerceAtMost(h - 8f),
+                        bracketLabelPaint
+                    )
+                    bracketLabelPaint.color = android.graphics.Color.argb(180, 200, 200, 208)
+                }
+            }
+        }
+
+        // 8.5 Interactive Air Pointer command targets (pixel-exact with mapPt hit-testing)
+        if (airTargets.isNotEmpty()) {
+            val targetPaint = caliperPaint
+            airTargets.forEachIndexed { idx, target ->
+                val tl = mapPt(Vec3(target.left, target.top))
+                val br = mapPt(Vec3(target.right, target.bottom))
+                val left = minOf(tl.x, br.x)
+                val top = minOf(tl.y, br.y)
+                val rectW = (maxOf(tl.x, br.x) - left).coerceAtLeast(24f)
+                val rectH = (maxOf(tl.y, br.y) - top).coerceAtLeast(28f)
+                val isHovered = idx == hoveredAirTargetIndex
+
+                drawRoundRect(
+                    color = if (isHovered) Color(0xE6221614) else Color(0xBD0D0D0F),
+                    topLeft = Offset(left, top),
+                    size = Size(rectW, rectH),
+                    cornerRadius = CornerRadius(10f, 10f)
+                )
+                drawRoundRect(
+                    color = if (isHovered) SignalAccent else Color(0x669A9AA3),
+                    topLeft = Offset(left, top),
+                    size = Size(rectW, rectH),
+                    cornerRadius = CornerRadius(10f, 10f),
+                    style = Stroke(width = if (isHovered) 2.6f else 1.4f)
+                )
+                if (isHovered && airTargetDwellProgress > 0.01f) {
+                    val fillW = (rectW - 6f) * airTargetDwellProgress.coerceIn(0f, 1f)
+                    drawRoundRect(
+                        color = SignalAccent,
+                        topLeft = Offset(left + 3f, top + rectH - 7f),
+                        size = Size(fillW, 4f),
+                        cornerRadius = CornerRadius(2f, 2f)
+                    )
+                }
+                targetPaint.color = if (isHovered) {
+                    android.graphics.Color.rgb(255, 255, 255)
+                } else {
+                    android.graphics.Color.rgb(215, 215, 222)
+                }
+                val prevSize = targetPaint.textSize
+                targetPaint.textSize = (rectH * 0.34f).coerceIn(18f, 26f)
+                val tw = targetPaint.measureText(target.label)
+                drawContext.canvas.nativeCanvas.drawText(
+                    target.label,
+                    left + (rectW - tw) * 0.5f,
+                    top + rectH * 0.58f,
+                    targetPaint
+                )
+                targetPaint.textSize = prevSize
+            }
+        }
+
+        // 9. Live Air Pointer crosshair reticle & expanding click ripple (Pointer mode)
+        if (showAirPointer) {
+            val pointerPos = mapPt(Vec3(cursorX.coerceIn(0.02f, 0.98f), cursorY.coerceIn(0.02f, 0.98f)))
+            val reticleColor = if (isPointerClicking) SignalAccent else TextPrimary
+            val outerR = if (isPointerClicking) 14.dp.toPx() else 18.dp.toPx()
+            val tickLen = 7.dp.toPx()
+
+            if (clickRippleProgress in 0.01f..0.99f) {
+                val rippleR = outerR + clickRippleProgress * 34.dp.toPx()
+                drawCircle(
+                    color = SignalAccent.copy(alpha = (1f - clickRippleProgress) * 0.85f),
+                    radius = rippleR,
+                    center = pointerPos,
+                    style = Stroke(width = 3.0f)
+                )
+            }
+
+            drawCircle(
+                color = Color(0x990D0D0F),
+                radius = outerR + 2f,
+                center = pointerPos,
+                style = Stroke(width = 4.5f)
+            )
+            drawCircle(
+                color = reticleColor,
+                radius = outerR,
+                center = pointerPos,
+                style = Stroke(width = 2.2f)
+            )
+            drawLine(reticleColor, Offset(pointerPos.x - outerR - tickLen, pointerPos.y), Offset(pointerPos.x - outerR + 4f, pointerPos.y), strokeWidth = 2.0f)
+            drawLine(reticleColor, Offset(pointerPos.x + outerR - 4f, pointerPos.y), Offset(pointerPos.x + outerR + tickLen, pointerPos.y), strokeWidth = 2.0f)
+            drawLine(reticleColor, Offset(pointerPos.x, pointerPos.y - outerR - tickLen), Offset(pointerPos.x, pointerPos.y - outerR + 4f), strokeWidth = 2.0f)
+            drawLine(reticleColor, Offset(pointerPos.x, pointerPos.y + outerR - 4f), Offset(pointerPos.x, pointerPos.y + outerR + tickLen), strokeWidth = 2.0f)
+            drawCircle(
+                color = if (isPointerClicking) SignalAccent else StatusOk,
+                radius = 4.dp.toPx(),
+                center = pointerPos
+            )
+        }
+
+        // 10. Live vertical drag level gauge on left edge when pinching in Volume / Brightness mode
+        if (activeControlLabel != null && activeControlPercent != null) {
+            val pct = activeControlPercent.coerceIn(0, 100)
+            val barW = 14.dp.toPx()
+            val barH = 136.dp.toPx().coerceAtMost(h * 0.45f)
+            val barLeft = 14.dp.toPx()
+            val barTop = (h - barH) * 0.5f
+
+            drawRoundRect(
+                color = Color(0xCC0D0D0F),
+                topLeft = Offset(barLeft - 4f, barTop - 4f),
+                size = Size(barW + 8f, barH + 8f),
+                cornerRadius = CornerRadius(10f, 10f)
+            )
+            drawRoundRect(
+                color = Color(0xFF2B2B32),
+                topLeft = Offset(barLeft, barTop),
+                size = Size(barW, barH),
+                cornerRadius = CornerRadius(6f, 6f)
+            )
+            val fillH = barH * (pct / 100f)
+            drawRoundRect(
+                color = SignalAccent,
+                topLeft = Offset(barLeft, barTop + (barH - fillH)),
+                size = Size(barW, fillH),
+                cornerRadius = CornerRadius(6f, 6f)
+            )
+            caliperPaint.color = android.graphics.Color.rgb(243, 243, 241)
+            drawContext.canvas.nativeCanvas.drawText(
+                "$activeControlLabel $pct%",
+                barLeft,
+                (barTop - 12f).coerceAtLeast(24f),
+                caliperPaint
+            )
         }
     }
 }

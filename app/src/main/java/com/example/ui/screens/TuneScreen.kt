@@ -241,6 +241,18 @@ fun TuneScreen(
                     ToggleRow("Skeleton Overlay", cfg.showSkeleton) { v -> viewModel.updateConfig { it.copy(showSkeleton = v) } }
                     ToggleRow("Landmark Indices (0–20)", cfg.showLandmarkIndices) { v -> viewModel.updateConfig { it.copy(showLandmarkIndices = v) } }
                     ToggleRow("ROI Corner Brackets", cfg.showBoundingBox) { v -> viewModel.updateConfig { it.copy(showBoundingBox = v) } }
+                    ToggleRow("Active Zone Gate (Lower-Center)", cfg.activeZoneEnabled) { v -> viewModel.updateConfig { it.copy(activeZoneEnabled = v) } }
+                    ToggleRow("Index Finger Pointer (Click Any Button)", cfg.globalIndexPointerEnabled) { v -> viewModel.updateConfig { it.copy(globalIndexPointerEnabled = v) } }
+                    ToggleRow("Pointer Dwell-to-Click (750ms Hold)", cfg.pointerDwellClickEnabled) { v -> viewModel.updateConfig { it.copy(pointerDwellClickEnabled = v) } }
+                    TuneSlider(
+                        label = "Pointer Sensitivity",
+                        valueText = "${"%.2f".format(cfg.pointerSensitivity)}×",
+                        value = cfg.pointerSensitivity,
+                        range = 1.0f..2.2f,
+                        onValueChange = { v -> viewModel.updateConfig { it.copy(pointerSensitivity = v) } }
+                    )
+                    ToggleRow("Hand Up/Down Volume Control", cfg.palmHeightVolumeEnabled) { v -> viewModel.updateConfig { it.copy(palmHeightVolumeEnabled = v) } }
+                    ToggleRow("15s Idle Auto-Sleep", cfg.autoSleepEnabled) { v -> viewModel.updateConfig { it.copy(autoSleepEnabled = v) } }
                     ToggleRow("Telemetry Bar", cfg.showTelemetryHud) { v -> viewModel.updateConfig { it.copy(showTelemetryHud = v) } }
                     ToggleRow("Haptic Feedback", cfg.hapticsEnabled) { v -> viewModel.updateConfig { it.copy(hapticsEnabled = v) } }
                     ToggleRow("Front Camera Default", cfg.useFrontCamera) { v -> viewModel.updateConfig { it.copy(useFrontCamera = v) } }

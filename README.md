@@ -12,7 +12,7 @@ Built with **Kotlin**, **Jetpack Compose (Material 3)**, **CameraX**, and **Medi
 ![UI](https://img.shields.io/badge/UI-Jetpack%20Compose%20M3-141417?style=flat-square&labelColor=0D0D0F)
 ![CV](https://img.shields.io/badge/MediaPipe-0.10.32%20(Local)-141417?style=flat-square&labelColor=0D0D0F)
 ![Network](https://img.shields.io/badge/Network-100%25%20Offline-2FA86E?style=flat-square&labelColor=0D0D0F)
-![Tests](https://img.shields.io/badge/Tests-24%20%2F%2024%20Passing-2FA86E?style=flat-square&labelColor=0D0D0F)
+![Tests](https://img.shields.io/badge/Tests-33%20%2F%2033%20Passing-2FA86E?style=flat-square&labelColor=0D0D0F)
 
 </div>
 
@@ -42,7 +42,8 @@ Built with **Kotlin**, **Jetpack Compose (Material 3)**, **CameraX**, and **Medi
 ### Highlights
 - **Pixel-Aligned Live Camera Tracking** — CameraX `Preview` and `ImageAnalysis` share a matched `4:3` `AspectRatioStrategy` and synced `MirrorMode` so the 21-point skeleton stays locked to your hand across portrait and landscape viewports.
 - **Physics-Grade Signal Filtering** — A 63-channel **One-Euro adaptive low-pass filter** removes webcam jitter while keeping fast hand sweeps crisp and low-latency.
-- **Fist-vs-Pinch Safety & Temporal Stability** — Scale- and rotation-invariant geometry checks prevent a closed fist from falsely firing a pinch, backed by dual-threshold hysteresis, a 2-frame dropout grace period, majority-vote debouncing, and a discrete cooldown timer.
+- **Fist-vs-Pinch Safety & 4-State Machine** — Aspect-ratio-corrected, scale- and rotation-invariant geometry checks prevent false triggers, backed by a lower-center **Spatial Active Zone** gate, explicit `IDLE → ARMED → ACTIVE → COOLDOWN` progression, an **850 ms opposite-direction retraction lockout**, dual-threshold pinch hysteresis, 2-frame dropout grace / 3-frame filter reset, and a **15 s idle auto-sleep** timer.
+- **Studio Instrumentation & Mini Mode** — Includes a docked vertical **Pinch Meter Gauge**, radial hold progress ring around `Middle_MCP (9)`, 4-node state stepper, **2.5% deadband / 18 Hz rate-limited** pinch-drag control, emergency pause disarm, and Android **Picture-in-Picture (Mini Mode)**.
 - **19 Real Phone Commands** — Control music playback, volume, mute, brightness, air cursor, scroll, lock state, launch Music / Camera / Voice Assistant, toggle the rear flashlight, go Home, or pre-fill the Phone Dialer safely (`ACTION_DIAL`, never auto-calls).
 - **Zero-Network Android Hardening** — Transitive `INTERNET` and `ACCESS_NETWORK_STATE` permissions are explicitly stripped at manifest merge time (`tools:node="remove"`), backups are disabled, cleartext traffic is blocked, and an optional `FLAG_SECURE` switch blocks screenshots and screen recordings.
 
@@ -159,10 +160,11 @@ Reference chart covering every supported static pose and directional motion swip
 | Coordinate Mapping | `cv/CoordinateMapper.kt` | Exact `FILL_CENTER` projection matching `4:3` buffers inside `9:16` portrait and `16:9` landscape screens |
 | Camera & MediaPipe | `cv/HandTrackerEngine.kt` | Monotonic timestamps, per-frame `ConcurrentHashMap` latency, lock-safe disposal, backpressure cap (`1` in-flight), bitmap recycling safety |
 | Adaptive Smoothing | `engine/OneEuroFilter.kt` | Independent 1D filters across 63 channels with live-tunable `minCutoff` and `beta` |
-| Geometry Math | `engine/HandGeometry.kt` | Scale invariance (`wrist → middleMcp`), `z` depth dampening (`0.45f`), real-world relaxed angle thresholds (`>= 136°` extended, `<= 118°` curled) |
-| State Machine | `engine/GestureClassifier.kt` | Fist-vs-Pinch guard, `THUMB_UP/DOWN` priority, dual-threshold hysteresis, 2-frame dropout grace, swipe trail reset on commit |
+| Geometry Math | `engine/HandGeometry.kt` | Aspect-ratio correction (`x * w / h`), scale invariance (`wrist → middleMcp`), `z` depth dampening (`0.45f`), real-world relaxed angle thresholds (`>= 136°` extended, `<= 118°` curled) |
+| State Machine | `engine/GestureClassifier.kt` | Spatial Active Zone gate, `IDLE → ARMED → ACTIVE → COOLDOWN`, 850 ms opposite-swipe retraction lockout, Fist-vs-Pinch guard, dual-threshold hysteresis, 2-frame grace / 3-frame `dropoutReset` |
 | Action Execution | `control/SystemActionExecutor.kt` | Guaranteed ±1 hardware volume step, CameraX torch delegation, sanitized `ACTION_DIAL`, exception-safe Intent launches |
-| State & Persistence | `ui/GestureViewModel.kt`, `data/GesturePreferencesRepository.kt` | Main-thread serialized mutations, `DateTimeFormatter` timestamps, DataStore JSON persistence with 16 KB import guard |
+| State & Persistence | `ui/GestureViewModel.kt`, `data/GesturePreferencesRepository.kt` | Main-thread serialized mutations, 2.5% deadband & 18 Hz pinch-drag rate limit, 15 s idle auto-sleep, `emergencyPause()`, DataStore JSON persistence with 16 KB import guard |
+| Studio HUD | `ui/components/HudWidgets.kt`, `HandSkeletonCanvas.kt` | Vertical Pinch Meter Gauge, 4-node State Machine Stepper, dashed Active Zone frame, radial hold ring (`Middle_MCP 9`), PiP Mini Mode |
 
 ---
 
@@ -274,16 +276,17 @@ Reference chart covering every supported static pose and directional motion swip
 
 ### Build & Run Tests
 ```bash
-# Run all 24 unit and Robolectric tests
+# Run all 33 unit and Robolectric tests
 ./gradlew :app:testDebugUnitTest --console=plain
 
 # Build debug APK
 ./gradlew :app:assembleDebug
 ```
 
-### Verified Test Suite (24 / 24 Passing)
-- **`GestureEngineTest` (15 tests):** All 10 static poses, scale invariance (`0.65×–1.35×`), tilted-wrist rotation (`±20°`), exact joint-angle math & masks, One-Euro jitter attenuation & step response, smoother reset, pinch hysteresis deadband, Fist-vs-Pinch protection, debounce flicker rejection, cooldown suppression, 2-frame dropout grace vs 3-frame reset, 4-direction swipes + zigzag rejection, monotonic timestamps, and `4:3`-on-`9:16` / `16:9` coordinate mapping.
+### Verified Test Suite (`33 / 33` Passing — `QA-01` through `QA-12`)
+- **`GestureEngineTest` (24 tests):** All 10 static poses, scale invariance (`0.65×–1.35×`), tilted-wrist rotation (`±20°`), aspect-ratio invariance (`4:3`, `16:9`, `9:16`), exact joint-angle math & masks, One-Euro jitter attenuation & step response, smoother reset, pinch hysteresis deadband, Fist-vs-Pinch protection, debounce flicker rejection, cooldown suppression, 850 ms opposite-direction retraction lockout, conversational noise rejection, 2.5% / 18 Hz rate-limit & 15 s auto-sleep constants, 2-frame dropout grace vs 6-frame `dropoutReset` & zero re-entry swipe, low-light jitter burst, Spatial Active Zone upper-reach suppression, short fist blip vs sustained fist commit, 4-state machine progression, 4-direction swipes + zigzag rejection, monotonic timestamps, and `4:3`-on-`9:16` / `16:9` coordinate mapping.
 - **`AppConfigRobolectricTest` (9 tests):** `app_name` metadata sync, JSON export/import round-trip, threshold clamping & `0.20f` confidence lower bound, corrupt & >16 KB JSON rejection, quick-dial sanitization, merged manifest permission audit (confirming `INTERNET`, `ACCESS_NETWORK_STATE`, `CALL_PHONE`, and `READ_EXTERNAL_STORAGE` are absent and `allowBackup == false`), brightness clamping, volume step & mute safety, and hands-free phone action delegation.
+- See [`BUILD_AUDIT.md`](BUILD_AUDIT.md) for the complete verified checklist.
 
 ---
 

@@ -1,6 +1,9 @@
 package com.example
 
+import android.app.PictureInPictureParams
+import android.content.pm.PackageManager
 import android.os.Bundle
+import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -54,8 +57,10 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.engine.GestureType
 import com.example.ui.AirGestureUiState
 import com.example.ui.GestureViewModel
+import com.example.ui.components.AirPointerOverlay
 import com.example.ui.screens.LabScreen
 import com.example.ui.screens.MapScreen
 import com.example.ui.screens.TrackScreen
@@ -106,8 +111,22 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                AirGestureAppShell(uiState = uiState, viewModel = vm)
+                AirGestureAppShell(
+                    uiState = uiState,
+                    viewModel = vm,
+                    onEnterPip = ::enterPipSafely
+                )
             }
+        }
+    }
+
+    private fun enterPipSafely() {
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        runCatching {
+            val params = PictureInPictureParams.Builder()
+                .setAspectRatio(Rational(9, 16))
+                .build()
+            enterPictureInPictureMode(params)
         }
     }
 }
@@ -115,7 +134,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AirGestureAppShell(
     uiState: AirGestureUiState,
-    viewModel: GestureViewModel
+    viewModel: GestureViewModel,
+    onEnterPip: () -> Unit
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -246,7 +266,9 @@ private fun AirGestureAppShell(
                             uiState = uiState,
                             viewModel = viewModel,
                             isExpandedLayout = isExpanded,
-                            onNavigateToLab = { navigateTo(LabRoute) }
+                            onNavigateToLab = { navigateTo(LabRoute) },
+                            onNavigateToMap = { navigateTo(MapRoute) },
+                            onEnterPip = onEnterPip
                         )
                     }
                     composable<LabRoute> {
@@ -271,5 +293,22 @@ private fun AirGestureAppShell(
                 }
             }
         }
+
+        val activePtrFrame = if (uiState.isLabActive || uiState.useSimInTrack) {
+            uiState.latestSimFrame
+        } else {
+            uiState.latestCameraFrame
+        }
+        AirPointerOverlay(
+            visible = uiState.isIndexPointerVisible,
+            pointerX = uiState.screenPointerX,
+            pointerY = uiState.screenPointerY,
+            dwellProgress = uiState.screenPointerDwellProgress,
+            isPointingPose = activePtrFrame?.stableGesture == GestureType.POINT ||
+                activePtrFrame?.stableGesture == GestureType.FINGER_GUN,
+            isClicking = activePtrFrame?.isPinchLatched == true,
+            clickEventId = uiState.screenPointerClickEventId,
+            lastClickLabel = uiState.screenPointerLastClickLabel
+        )
     }
 }

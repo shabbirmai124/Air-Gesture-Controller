@@ -12,7 +12,9 @@ import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.AlarmClock
 import android.provider.MediaStore
+import android.provider.Settings
 import android.view.KeyEvent
 import androidx.compose.runtime.Immutable
 import com.example.engine.SystemAction
@@ -173,15 +175,42 @@ class SystemActionExecutor(private val context: Context) {
                 dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
                 "Track -> Prev (#${virtualTrackIndex + 1})"
             }
+            SystemAction.MEDIA_FAST_FORWARD -> {
+                dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
+                "Seek Forward +10s"
+            }
+            SystemAction.MEDIA_REWIND -> {
+                dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_REWIND)
+                "Seek Rewind -10s"
+            }
+            SystemAction.MEDIA_STOP -> {
+                virtualPlaying = false
+                dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_STOP)
+                "Media Stopped"
+            }
+            SystemAction.VOLUME_MAX_SAFE -> {
+                val applied = setVolumePercent(75)
+                "Volume Boost -> $applied%"
+            }
             SystemAction.BRIGHTNESS_UP -> {
-                virtualBrightness = (virtualBrightness + 0.12f).coerceIn(0.05f, 1.0f)
+                virtualBrightness = (virtualBrightness + 0.15f).coerceIn(0.05f, 1.0f)
                 onBrightnessChanged(virtualBrightness)
                 "Brightness -> ${(virtualBrightness * 100).roundToInt()}%"
             }
             SystemAction.BRIGHTNESS_DOWN -> {
-                virtualBrightness = (virtualBrightness - 0.12f).coerceIn(0.05f, 1.0f)
+                virtualBrightness = (virtualBrightness - 0.15f).coerceIn(0.05f, 1.0f)
                 onBrightnessChanged(virtualBrightness)
                 "Brightness -> ${(virtualBrightness * 100).roundToInt()}%"
+            }
+            SystemAction.BRIGHTNESS_MAX -> {
+                virtualBrightness = 1.0f
+                onBrightnessChanged(virtualBrightness)
+                "Max Brightness -> 100%"
+            }
+            SystemAction.BRIGHTNESS_DIM -> {
+                virtualBrightness = 0.15f
+                onBrightnessChanged(virtualBrightness)
+                "Night Dim -> 15%"
             }
             SystemAction.CURSOR_CLICK -> {
                 cursorClicks += 1
@@ -200,7 +229,14 @@ class SystemActionExecutor(private val context: Context) {
                     addCategory(Intent.CATEGORY_APP_MUSIC)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                launchSafely(intent, "Opened Music App", "No music app found")
+                val result = launchSafely(intent, "Opened Music App", "NO_MUSIC_APP")
+                if (result == "NO_MUSIC_APP") {
+                    virtualPlaying = true
+                    dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY)
+                    "Playing Music (Media Key)"
+                } else {
+                    result
+                }
             }
             SystemAction.OPEN_DIALER -> {
                 val clean = sanitizeDialNumber(quickDialNumber)
@@ -219,11 +255,69 @@ class SystemActionExecutor(private val context: Context) {
                 }
                 launchSafely(intent, "Opened Camera App", "Camera app unavailable")
             }
+            SystemAction.OPEN_VIDEO_CAMERA -> {
+                val intent = Intent(MediaStore.INTENT_ACTION_VIDEO_CAMERA).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                launchSafely(intent, "Opened Video Recorder", "Video camera unavailable")
+            }
             SystemAction.OPEN_ASSISTANT -> {
                 val intent = Intent(Intent.ACTION_VOICE_COMMAND).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 launchSafely(intent, "Voice Assistant Opened", "No voice assistant found")
+            }
+            SystemAction.OPEN_CALCULATOR -> {
+                val intent = Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_APP_CALCULATOR)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                launchSafely(intent, "Opened Calculator", "No calculator app found")
+            }
+            SystemAction.OPEN_CALENDAR -> {
+                val intent = Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_APP_CALENDAR)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                launchSafely(intent, "Opened Calendar", "No calendar app found")
+            }
+            SystemAction.OPEN_CLOCK_ALARMS -> {
+                val intent = Intent(AlarmClock.ACTION_SHOW_ALARMS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                launchSafely(intent, "Opened Alarms & Timers", "Clock app unavailable")
+            }
+            SystemAction.OPEN_CONTACTS -> {
+                val intent = Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_APP_CONTACTS)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                launchSafely(intent, "Opened Contacts", "No contacts app found")
+            }
+            SystemAction.OPEN_MESSAGES -> {
+                val intent = Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_APP_MESSAGING)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                launchSafely(intent, "Opened Messages", "No messages app found")
+            }
+            SystemAction.OPEN_SETTINGS -> {
+                val intent = Intent(Settings.ACTION_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                launchSafely(intent, "Opened Device Settings", "Settings unavailable")
+            }
+            SystemAction.OPEN_SOUND_SETTINGS -> {
+                val intent = Intent(Settings.ACTION_SOUND_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                launchSafely(intent, "Opened Sound Settings", "Sound settings unavailable")
+            }
+            SystemAction.OPEN_DISPLAY_SETTINGS -> {
+                val intent = Intent(Settings.ACTION_DISPLAY_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                launchSafely(intent, "Opened Display Settings", "Display settings unavailable")
             }
             SystemAction.TOGGLE_FLASHLIGHT -> toggleFlashlight(onToggleTorchRequest)
             SystemAction.GO_HOME -> {

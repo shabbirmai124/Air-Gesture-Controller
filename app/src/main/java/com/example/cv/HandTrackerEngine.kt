@@ -2,7 +2,9 @@ package com.example.cv
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.os.SystemClock
 import android.util.Log
 import androidx.camera.core.ImageProxy
@@ -20,6 +22,11 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
+data class DetectedHandData(
+    val landmarks: List<Vec3>,
+    val handedness: String
+)
+
 data class RawHandDetection(
     val landmarks: List<Vec3>,
     val handedness: String,
@@ -28,7 +35,8 @@ data class RawHandDetection(
     val latencyMs: Float,
     val timestampMs: Long,
     val isFrontCamera: Boolean,
-    val mirrorHorizontal: Boolean = isFrontCamera
+    val mirrorHorizontal: Boolean = isFrontCamera,
+    val allHands: List<DetectedHandData> = listOf(DetectedHandData(landmarks, handedness))
 )
 
 data class EmptyFrameTelemetry(
@@ -75,6 +83,9 @@ class HandTrackerEngine(
     private var activeDelegate: String = "CPU"
 
     @Volatile
+    private var gpuDisabled: Boolean = false
+
+    @Volatile
     private var lastDetConf: Float = 0.50f
 
     @Volatile
@@ -82,6 +93,11 @@ class HandTrackerEngine(
 
     @Volatile
     private var isInitializedFlag: Boolean = false
+
+    // Reused scratch objects on analyzer thread to eliminate GC churn per frame
+    private var reusableSrcBitmap: Bitmap? = null
+    private val transformMatrix = Matrix()
+    private val drawPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
     fun delegateLabel(): String = activeDelegate
 
@@ -104,15 +120,18 @@ class HandTrackerEngine(
             lastDetConf = normDet
             lastTrackConf = normTrack
 
+            if (!gpuDisabled) {
+                val gpuOk = tryCreateLocked(Delegate.GPU, normDet, normPresence, normTrack)
+                if (gpuOk) {
+                    activeDelegate = "GPU"
+                    isInitializedFlag = true
+                    return true
+                }
+                gpuDisabled = true
+            }
             val cpuOk = tryCreateLocked(Delegate.CPU, normDet, normPresence, normTrack)
             if (cpuOk) {
                 activeDelegate = "CPU"
-                isInitializedFlag = true
-                return true
-            }
-            val gpuOk = tryCreateLocked(Delegate.GPU, normDet, normPresence, normTrack)
-            if (gpuOk) {
-                activeDelegate = "GPU"
                 isInitializedFlag = true
                 return true
             }
@@ -138,7 +157,7 @@ class HandTrackerEngine(
             val options = HandLandmarker.HandLandmarkerOptions.builder()
                 .setBaseOptions(baseOptions)
                 .setRunningMode(RunningMode.LIVE_STREAM)
-                .setNumHands(1)
+                .setNumHands(2)
                 .setMinHandDetectionConfidence(detConf)
                 .setMinHandPresenceConfidence(presenceConf)
                 .setMinTrackingConfidence(trackConf)
@@ -146,7 +165,13 @@ class HandTrackerEngine(
                 .setErrorListener { error ->
                     Log.e(TAG, "MediaPipe runtime error: ${error.message}", error)
                     inFlightFrames.updateAndGet { (it - 1).coerceAtLeast(0) }
-                    onError(error.message ?: "Hand tracking runtime error.")
+                    if (activeDelegate == "GPU" && !gpuDisabled) {
+                        gpuDisabled = true
+                        Log.w(TAG, "GPU delegate failed at runtime; switching to CPU fallback.")
+                        initialize(lastDetConf, lastTrackConf)
+                    } else {
+                        onError(error.message ?: "Hand tracking runtime error.")
+                    }
                 }
                 .build()
 
@@ -192,51 +217,54 @@ class HandTrackerEngine(
             pendingFrames.clear()
         }
 
-        var rawBitmap: Bitmap? = null
-        var rotatedBitmap: Bitmap? = null
+        var tempSrcBitmap: Bitmap? = null
         var finalBitmap: Bitmap? = null
         var dispatched = false
         var frameTimeMs = 0L
 
         try {
-            rawBitmap = imageProxy.toBitmap()
+            val srcBitmap = copyToReusableBitmap(imageProxy)
+            val srcW = srcBitmap.width
+            val srcH = srcBitmap.height
             val rotation = imageProxy.imageInfo.rotationDegrees
-
-            rotatedBitmap = if (rotation != 0) {
-                val rotMatrix = Matrix().apply { postRotate(rotation.toFloat()) }
-                val rotated = Bitmap.createBitmap(
-                    rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, rotMatrix, true
-                )
-                if (rotated != rawBitmap) {
-                    rawBitmap.recycle()
-                    rawBitmap = null
-                }
-                rotated
-            } else {
-                val same = rawBitmap
-                rawBitmap = null
-                same
-            }
-
-            // Mirror bitmap horizontally ONLY when front camera + mirrorPreview matches PreviewView MirrorMode
             val shouldMirror = isFrontCamera && mirrorHorizontal
-            finalBitmap = if (shouldMirror) {
-                val mirrorMatrix = Matrix().apply {
-                    preScale(-1f, 1f, rotatedBitmap.width / 2f, rotatedBitmap.height / 2f)
-                }
-                val mirrored = Bitmap.createBitmap(
-                    rotatedBitmap, 0, 0, rotatedBitmap.width, rotatedBitmap.height, mirrorMatrix, true
-                )
-                if (mirrored != rotatedBitmap) {
-                    rotatedBitmap.recycle()
-                    rotatedBitmap = null
-                }
-                mirrored
-            } else {
-                val same = rotatedBitmap
-                rotatedBitmap = null
-                same
+
+            // Track if we allocated a one-off fallback bitmap so we recycle it immediately
+            if (srcBitmap !== reusableSrcBitmap) {
+                tempSrcBitmap = srcBitmap
             }
+
+            // Compute single-pass rotated + mirrored + downscaled output dimensions (max 320px long edge)
+            val rotatedW = if (rotation == 90 || rotation == 270) srcH else srcW
+            val rotatedH = if (rotation == 90 || rotation == 270) srcW else srcH
+            val maxEdge = maxOf(rotatedW, rotatedH).coerceAtLeast(1)
+            val scale = if (maxEdge > MAX_ANALYSIS_EDGE_PX) {
+                MAX_ANALYSIS_EDGE_PX.toFloat() / maxEdge.toFloat()
+            } else {
+                1f
+            }
+            val dstW = (rotatedW * scale).toInt().coerceAtLeast(1)
+            val dstH = (rotatedH * scale).toInt().coerceAtLeast(1)
+
+            // Build single combined transform: center -> rotate -> mirror -> scale -> dst center
+            transformMatrix.reset()
+            transformMatrix.postTranslate(-srcW * 0.5f, -srcH * 0.5f)
+            if (rotation != 0) {
+                transformMatrix.postRotate(rotation.toFloat())
+            }
+            if (shouldMirror) {
+                transformMatrix.postScale(-scale, scale)
+            } else if (scale != 1f) {
+                transformMatrix.postScale(scale, scale)
+            }
+            transformMatrix.postTranslate(dstW * 0.5f, dstH * 0.5f)
+
+            finalBitmap = Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(finalBitmap)
+            canvas.drawBitmap(srcBitmap, transformMatrix, drawPaint)
+
+            tempSrcBitmap?.recycle()
+            tempSrcBitmap = null
 
             val mpImage: MPImage = BitmapImageBuilder(finalBitmap).build()
 
@@ -270,12 +298,33 @@ class HandTrackerEngine(
             }
         } finally {
             if (!dispatched) {
-                runCatching { rawBitmap?.recycle() }
-                runCatching { rotatedBitmap?.recycle() }
                 runCatching { finalBitmap?.recycle() }
             }
+            runCatching { tempSrcBitmap?.recycle() }
             imageProxy.close()
         }
+    }
+
+    private fun copyToReusableBitmap(imageProxy: ImageProxy): Bitmap {
+        val plane = imageProxy.planes.firstOrNull()
+        val w = imageProxy.width
+        val h = imageProxy.height
+        if (plane != null && plane.pixelStride == 4 && plane.rowStride == w * 4) {
+            val buf = plane.buffer
+            buf.rewind()
+            if (buf.remaining() >= w * h * 4) {
+                val reusable = reusableSrcBitmap
+                val target = if (reusable != null && reusable.width == w && reusable.height == h && !reusable.isRecycled) {
+                    reusable
+                } else {
+                    runCatching { reusable?.recycle() }
+                    Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { reusableSrcBitmap = it }
+                }
+                target.copyPixelsFromBuffer(buf)
+                return target
+            }
+        }
+        return imageProxy.toBitmap()
     }
 
     private fun handleLiveResult(result: HandLandmarkerResult, @Suppress("UNUSED_PARAMETER") input: MPImage) {
@@ -291,8 +340,20 @@ class HandTrackerEngine(
         val sentMs = meta?.sentAtMs ?: result.timestampMs()
         val latencyMs = (nowMs - sentMs).coerceIn(1L, 1000L).toFloat()
 
-        val firstHand = result.landmarks().firstOrNull()
-        if (firstHand == null || firstHand.size != 21) {
+        val handsList = result.landmarks().mapIndexedNotNull { idx, lmList ->
+            if (lmList.size != 21) return@mapIndexedNotNull null
+            val handLabel = result.handedness()
+                .getOrNull(idx)
+                ?.firstOrNull()
+                ?.categoryName()
+                ?: if (idx == 0) "Right" else "Left"
+            DetectedHandData(
+                landmarks = lmList.map { lm -> Vec3(lm.x(), lm.y(), lm.z()) },
+                handedness = handLabel
+            )
+        }
+
+        if (handsList.isEmpty()) {
             onNoHand(
                 EmptyFrameTelemetry(
                     frameWidth = frameWidth,
@@ -306,26 +367,19 @@ class HandTrackerEngine(
             return
         }
 
-        val handedness = result.handedness()
-            .firstOrNull()
-            ?.firstOrNull()
-            ?.categoryName()
-            ?: "Right"
-
-        val vecList = firstHand.map { lm ->
-            Vec3(lm.x(), lm.y(), lm.z())
-        }
+        val primary = handsList.first()
 
         onResult(
             RawHandDetection(
-                landmarks = vecList,
-                handedness = handedness,
+                landmarks = primary.landmarks,
+                handedness = primary.handedness,
                 frameWidth = frameWidth,
                 frameHeight = frameHeight,
                 latencyMs = latencyMs,
                 timestampMs = nowMs,
                 isFrontCamera = isFront,
-                mirrorHorizontal = mirrored
+                mirrorHorizontal = mirrored,
+                allHands = handsList
             )
         )
     }
@@ -342,6 +396,8 @@ class HandTrackerEngine(
         isClosing.set(true)
         synchronized(landmarkerLock) {
             closeLocked()
+            runCatching { reusableSrcBitmap?.recycle() }
+            reusableSrcBitmap = null
             isInitializedFlag = false
             pendingFrames.clear()
             inFlightFrames.set(0)
@@ -362,7 +418,8 @@ class HandTrackerEngine(
         private const val TAG = "HandTrackerEngine"
         private const val MODEL_ASSET_PATH = "hand_landmarker.task"
         private const val MAX_IN_FLIGHT_FRAMES = 1
-        private const val STALE_IN_FLIGHT_TIMEOUT_MS = 420L
+        private const val MAX_ANALYSIS_EDGE_PX = 288
+        private const val STALE_IN_FLIGHT_TIMEOUT_MS = 140L
         const val MIN_CONFIDENCE = 0.20f
         const val MAX_CONFIDENCE = 0.95f
 

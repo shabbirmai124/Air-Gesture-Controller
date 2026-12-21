@@ -8,7 +8,8 @@ enum class GestureType(
     val displayName: String,
     val shortLabel: String,
     val ruleSummary: String,
-    val isDirectionalSwipe: Boolean = false
+    val isDirectionalSwipe: Boolean = false,
+    val isDynamicCommand: Boolean = isDirectionalSwipe
 ) {
     NONE("No Gesture", "IDLE", "Awaiting hand"),
     OPEN_PALM("Open Palm", "PALM", "5/5 extended"),
@@ -18,9 +19,17 @@ enum class GestureType(
     POINT("Air Point", "POINT", "Index only extended"),
     PEACE("Peace / Two", "PEACE", "Index + Middle ext"),
     THREE_FINGERS("Three Fingers", "THREE", "Idx + Mid + Ring ext"),
+    FOUR_FINGERS("Four Fingers", "FOUR", "4 fingers ext, thumb tucked"),
     THUMB_UP("Thumb Up", "THM+", "Thumb up, others curled"),
     THUMB_DOWN("Thumb Down", "THM-", "Thumb down, others curled"),
+    PINKY_UP("Pinky Up", "PINKY", "Pinky only extended"),
+    CALL_ME("Call Me / Shaka", "SHAKA", "Thumb + Pinky extended"),
+    FINGER_GUN("L-Sign / Pointer+", "L-SIGN", "Thumb + Index extended"),
+    SPIDERMAN("I Love You (ILY)", "ILY", "Thumb + Index + Pinky ext"),
+    VULCAN("Vulcan Split", "SPLIT", "4 ext, wide Mid–Ring V"),
     ROCK_ON("Rock On", "ROCK", "Index + Pinky ext"),
+    HAND_EXPAND("Hand Expand / Extend", "EXPD", "Spread wide / push closer", false, true),
+    HAND_CONTRACT("Hand Contract / Shrink", "CNTR", "Close tight / pull back", false, true),
     SWIPE_LEFT("Swipe Left", "SWP←", "Vx < -threshold", true),
     SWIPE_RIGHT("Swipe Right", "SWP→", "Vx > +threshold", true),
     SWIPE_UP("Swipe Up", "SWP↑", "Vy < -threshold", true),
@@ -29,15 +38,23 @@ enum class GestureType(
     companion object {
         val mappableGestures: List<GestureType> = listOf(
             OPEN_PALM,
+            FOUR_FINGERS,
+            VULCAN,
             PINCH,
             OK_SIGN,
             FIST,
             POINT,
+            FINGER_GUN,
             PEACE,
             THREE_FINGERS,
             THUMB_UP,
             THUMB_DOWN,
+            PINKY_UP,
+            CALL_ME,
             ROCK_ON,
+            SPIDERMAN,
+            HAND_EXPAND,
+            HAND_CONTRACT,
             SWIPE_LEFT,
             SWIPE_RIGHT,
             SWIPE_UP,
@@ -47,26 +64,55 @@ enum class GestureType(
 }
 
 @Serializable
-enum class SystemAction(val displayName: String, val shortCode: String) {
-    NONE("No Action", "—"),
-    TOGGLE_PLAY_PAUSE("Play / Pause Media", "PLAY"),
-    NEXT_TRACK("Next Track", "NEXT"),
-    PREV_TRACK("Previous Track", "PREV"),
-    VOLUME_UP("Volume +10%", "VOL+"),
-    VOLUME_DOWN("Volume -10%", "VOL-"),
-    TOGGLE_MUTE("Toggle Mute", "MUTE"),
-    BRIGHTNESS_UP("Brightness +12%", "BRT+"),
-    BRIGHTNESS_DOWN("Brightness -12%", "BRT-"),
-    CURSOR_CLICK("Air Cursor Click", "CLK"),
-    SCROLL_UP("Scroll Feed Up", "SCR↑"),
-    SCROLL_DOWN("Scroll Feed Down", "SCR↓"),
-    TOGGLE_ARM("Arm / Standby Toggle", "LOCK"),
-    OPEN_MUSIC_APP("Open Music App", "MUS"),
-    OPEN_DIALER("Open Phone Dialer", "CALL"),
-    OPEN_CAMERA_APP("Open Camera App", "CAM"),
-    OPEN_ASSISTANT("Voice Assistant", "VOX"),
-    TOGGLE_FLASHLIGHT("Toggle Flashlight", "TORCH"),
-    GO_HOME("Go to Home Screen", "HOME")
+enum class ActionCategory(val label: String) {
+    MEDIA("Media"),
+    AUDIO("Audio"),
+    DISPLAY("Display"),
+    APPS("Apps"),
+    TOOLS("Tools"),
+    SAFETY("Safety")
+}
+
+@Serializable
+enum class SystemAction(
+    val displayName: String,
+    val shortCode: String,
+    val category: ActionCategory = ActionCategory.TOOLS
+) {
+    NONE("No Action", "—", ActionCategory.SAFETY),
+    TOGGLE_PLAY_PAUSE("Play / Pause Media", "PLAY", ActionCategory.MEDIA),
+    NEXT_TRACK("Next Track", "NEXT", ActionCategory.MEDIA),
+    PREV_TRACK("Previous Track", "PREV", ActionCategory.MEDIA),
+    MEDIA_FAST_FORWARD("Seek Forward +10s", "FF+", ActionCategory.MEDIA),
+    MEDIA_REWIND("Seek Rewind -10s", "RW-", ActionCategory.MEDIA),
+    MEDIA_STOP("Stop Media", "STOP", ActionCategory.MEDIA),
+    VOLUME_UP("Volume +10%", "VOL+", ActionCategory.AUDIO),
+    VOLUME_DOWN("Volume -10%", "VOL-", ActionCategory.AUDIO),
+    VOLUME_MAX_SAFE("Safe Volume Boost (75%)", "75%", ActionCategory.AUDIO),
+    TOGGLE_MUTE("Toggle Mute", "MUTE", ActionCategory.AUDIO),
+    BRIGHTNESS_UP("Brightness +15%", "BRT+", ActionCategory.DISPLAY),
+    BRIGHTNESS_DOWN("Brightness -15%", "BRT-", ActionCategory.DISPLAY),
+    BRIGHTNESS_MAX("Max Brightness (100%)", "100%", ActionCategory.DISPLAY),
+    BRIGHTNESS_DIM("Night Dim (15%)", "DIM", ActionCategory.DISPLAY),
+    CURSOR_CLICK("Air Cursor Click", "CLK", ActionCategory.TOOLS),
+    SCROLL_UP("Scroll Feed Up", "SCR↑", ActionCategory.TOOLS),
+    SCROLL_DOWN("Scroll Feed Down", "SCR↓", ActionCategory.TOOLS),
+    TOGGLE_ARM("Arm / Standby Toggle", "LOCK", ActionCategory.SAFETY),
+    OPEN_MUSIC_APP("Open Music App", "MUS", ActionCategory.APPS),
+    OPEN_DIALER("Open Phone Dialer", "CALL", ActionCategory.APPS),
+    OPEN_CAMERA_APP("Open Camera App", "CAM", ActionCategory.APPS),
+    OPEN_VIDEO_CAMERA("Open Video Recorder", "VID", ActionCategory.APPS),
+    OPEN_ASSISTANT("Voice Assistant", "VOX", ActionCategory.APPS),
+    OPEN_CALCULATOR("Open Calculator", "CALC", ActionCategory.APPS),
+    OPEN_CALENDAR("Open Calendar", "CAL", ActionCategory.APPS),
+    OPEN_CLOCK_ALARMS("Alarms & Timers", "ALRM", ActionCategory.APPS),
+    OPEN_CONTACTS("Open Contacts", "CONT", ActionCategory.APPS),
+    OPEN_MESSAGES("Open Messages App", "MSG", ActionCategory.APPS),
+    OPEN_SETTINGS("Device Settings", "SET", ActionCategory.TOOLS),
+    OPEN_SOUND_SETTINGS("Sound Settings", "SND", ActionCategory.AUDIO),
+    OPEN_DISPLAY_SETTINGS("Display Settings", "DISP", ActionCategory.DISPLAY),
+    TOGGLE_FLASHLIGHT("Toggle Flashlight", "TORCH", ActionCategory.TOOLS),
+    GO_HOME("Go to Home Screen", "HOME", ActionCategory.TOOLS)
 }
 
 @Serializable
@@ -94,6 +140,13 @@ enum class FingerState(val label: String) {
 enum class TrackingSource(val label: String) {
     CAMERA("ON-DEVICE CV"),
     SIMULATION("SIMULATION BENCH")
+}
+
+enum class EngineState(val label: String) {
+    IDLE("IDLE"),
+    ARMED("ARMED"),
+    ACTIVE("ACTIVE"),
+    COOLDOWN("COOLDOWN")
 }
 
 @Immutable
@@ -150,7 +203,10 @@ data class HandGeometryMetrics(
     val thumbVerticalDir: Float,
     val bounds: BoundingBoxNorm,
     val indexTip: Vec3,
-    val thumbTip: Vec3
+    val thumbTip: Vec3,
+    val indexMiddleSpread: Float = 0f,
+    val middleRingSpread: Float = 0f,
+    val ringPinkySpread: Float = 0f
 )
 
 @Immutable
@@ -182,7 +238,14 @@ data class GestureFrameOutput(
     val inferenceLatencyMs: Float,
     val fps: Float,
     val rawTipSpeed: Float,
-    val filteredTipSpeed: Float
+    val filteredTipSpeed: Float,
+    val engineState: EngineState = EngineState.IDLE,
+    val isInActiveZone: Boolean = true,
+    val retractionLockRemainingMs: Long = 0L,
+    val dropoutReset: Boolean = false,
+    val secondaryLandmarks: List<Vec3> = emptyList(),
+    val secondaryHandedness: String = "",
+    val handCount: Int = if (metrics != null) 1 else 0
 )
 
 @Immutable
@@ -208,16 +271,26 @@ data class GestureConfig(
     val showBoundingBox: Boolean = true,
     val showTelemetryHud: Boolean = true,
     val hapticsEnabled: Boolean = true,
-    val oneEuroMinCutoff: Float = 1.2f,
-    val oneEuroBeta: Float = 0.04f,
-    val detectionConfidence: Float = 0.50f,
-    val trackingConfidence: Float = 0.45f,
-    val pinchEngageThreshold: Float = 0.30f,
-    val pinchReleaseThreshold: Float = 0.44f,
-    val debounceFrames: Int = 4,
-    val cooldownMs: Long = 450L,
-    val swipeVelocityThreshold: Float = 1.75f,
+    val oneEuroMinCutoff: Float = 2.2f,
+    val oneEuroBeta: Float = 0.12f,
+    val detectionConfidence: Float = 0.35f,
+    val trackingConfidence: Float = 0.30f,
+    val pinchEngageThreshold: Float = 0.32f,
+    val pinchReleaseThreshold: Float = 0.45f,
+    val debounceFrames: Int = 2,
+    val cooldownMs: Long = 220L,
+    val swipeVelocityThreshold: Float = 1.50f,
+    val activeZoneEnabled: Boolean = true,
+    val activeZoneLeft: Float = 0.06f,
+    val activeZoneTop: Float = 0.14f,
+    val activeZoneRight: Float = 0.94f,
+    val activeZoneBottom: Float = 0.96f,
+    val autoSleepEnabled: Boolean = true,
     val screenPrivacySecure: Boolean = false,
+    val globalIndexPointerEnabled: Boolean = false,
+    val pointerDwellClickEnabled: Boolean = true,
+    val pointerSensitivity: Float = 1.35f,
+    val palmHeightVolumeEnabled: Boolean = true,
     val quickDialNumber: String = "",
     val mappings: Map<GestureType, SystemAction> = defaultMappings()
 ) {
@@ -225,14 +298,22 @@ data class GestureConfig(
         fun defaultMappings(): Map<GestureType, SystemAction> = mapOf(
             GestureType.OPEN_PALM to SystemAction.TOGGLE_PLAY_PAUSE,
             GestureType.PINCH to SystemAction.CURSOR_CLICK,
-            GestureType.OK_SIGN to SystemAction.TOGGLE_PLAY_PAUSE,
+            GestureType.OK_SIGN to SystemAction.OPEN_MUSIC_APP,
             GestureType.FIST to SystemAction.TOGGLE_MUTE,
             GestureType.POINT to SystemAction.NONE,
             GestureType.PEACE to SystemAction.NEXT_TRACK,
             GestureType.THREE_FINGERS to SystemAction.BRIGHTNESS_UP,
+            GestureType.FOUR_FINGERS to SystemAction.OPEN_CAMERA_APP,
             GestureType.THUMB_UP to SystemAction.VOLUME_UP,
             GestureType.THUMB_DOWN to SystemAction.VOLUME_DOWN,
+            GestureType.PINKY_UP to SystemAction.TOGGLE_FLASHLIGHT,
+            GestureType.CALL_ME to SystemAction.OPEN_DIALER,
+            GestureType.FINGER_GUN to SystemAction.BRIGHTNESS_MAX,
+            GestureType.SPIDERMAN to SystemAction.OPEN_MUSIC_APP,
+            GestureType.VULCAN to SystemAction.OPEN_SETTINGS,
             GestureType.ROCK_ON to SystemAction.TOGGLE_ARM,
+            GestureType.HAND_EXPAND to SystemAction.VOLUME_UP,
+            GestureType.HAND_CONTRACT to SystemAction.VOLUME_DOWN,
             GestureType.SWIPE_LEFT to SystemAction.PREV_TRACK,
             GestureType.SWIPE_RIGHT to SystemAction.NEXT_TRACK,
             GestureType.SWIPE_UP to SystemAction.SCROLL_UP,

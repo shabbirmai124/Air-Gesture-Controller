@@ -183,4 +183,55 @@ class AppConfigRobolectricTest {
         val homeMsg = executor.executeAction(SystemAction.GO_HOME, hapticsEnabled = false) {}
         assertTrue(homeMsg.isNotBlank())
     }
+
+    @Test
+    fun `expanded 34 actions all execute safely offline`() {
+        assertEquals(34, SystemAction.entries.size)
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val executor = SystemActionExecutor(context)
+
+        val newActions = listOf(
+            SystemAction.MEDIA_FAST_FORWARD,
+            SystemAction.MEDIA_REWIND,
+            SystemAction.MEDIA_STOP,
+            SystemAction.VOLUME_MAX_SAFE,
+            SystemAction.BRIGHTNESS_MAX,
+            SystemAction.BRIGHTNESS_DIM,
+            SystemAction.OPEN_VIDEO_CAMERA,
+            SystemAction.OPEN_CALCULATOR,
+            SystemAction.OPEN_CALENDAR,
+            SystemAction.OPEN_CLOCK_ALARMS,
+            SystemAction.OPEN_CONTACTS,
+            SystemAction.OPEN_MESSAGES,
+            SystemAction.OPEN_SETTINGS,
+            SystemAction.OPEN_SOUND_SETTINGS,
+            SystemAction.OPEN_DISPLAY_SETTINGS
+        )
+        for (action in newActions) {
+            val result = executor.executeAction(action, hapticsEnabled = false) {}
+            assertTrue("Action $action returned blank message", result.isNotBlank())
+        }
+
+        // Verify exact brightness presets applied
+        assertEquals(1.0f, executor.setBrightnessPercent(100), 0.001f)
+        executor.executeAction(SystemAction.BRIGHTNESS_DIM, hapticsEnabled = false) {}
+        assertEquals(15, executor.currentSnapshot().brightnessPercent)
+        executor.executeAction(SystemAction.BRIGHTNESS_MAX, hapticsEnabled = false) {}
+        assertEquals(100, executor.currentSnapshot().brightnessPercent)
+    }
+
+    @Test
+    fun `air pointer targets are non-overlapping and inside active zone`() {
+        val targets = com.example.ui.GestureViewModel.AIR_POINTER_TARGETS
+        assertEquals(6, targets.size)
+        val cfg = GestureConfig()
+        for (i in targets.indices) {
+            val t = targets[i]
+            assertTrue("Target ${t.label} must sit inside active zone horizontally", t.left >= 0f && t.right <= 1f && t.left < t.right)
+            assertTrue("Target ${t.label} must sit inside active zone vertically", t.top >= cfg.activeZoneTop && t.bottom <= cfg.activeZoneBottom && t.top < t.bottom)
+            if (i > 0) {
+                assertTrue("Targets must not overlap horizontally", t.left > targets[i - 1].right)
+            }
+        }
+    }
 }

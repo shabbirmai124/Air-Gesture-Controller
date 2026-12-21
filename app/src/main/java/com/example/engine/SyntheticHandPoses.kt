@@ -13,15 +13,21 @@ object SyntheticHandPoses {
 
     val availablePoses: List<GestureType> = listOf(
         GestureType.OPEN_PALM,
+        GestureType.FOUR_FINGERS,
+        GestureType.VULCAN,
         GestureType.PINCH,
         GestureType.OK_SIGN,
         GestureType.FIST,
         GestureType.POINT,
+        GestureType.FINGER_GUN,
         GestureType.PEACE,
         GestureType.THREE_FINGERS,
         GestureType.THUMB_UP,
         GestureType.THUMB_DOWN,
-        GestureType.ROCK_ON
+        GestureType.PINKY_UP,
+        GestureType.CALL_ME,
+        GestureType.ROCK_ON,
+        GestureType.SPIDERMAN
     )
 
     fun poseFor(
@@ -30,18 +36,26 @@ object SyntheticHandPoses {
     ): List<Vec3> {
         val base = when (gesture) {
             GestureType.OPEN_PALM -> openPalm()
+            GestureType.FOUR_FINGERS -> fourFingers()
+            GestureType.VULCAN -> vulcan()
             GestureType.PINCH -> pinch(gap = pinchGapOverride ?: 0.03f)
             GestureType.OK_SIGN -> okSign(gap = pinchGapOverride ?: 0.03f)
             GestureType.FIST -> fist()
             GestureType.POINT -> point()
+            GestureType.FINGER_GUN -> fingerGun()
             GestureType.PEACE -> peace()
             GestureType.THREE_FINGERS -> threeFingers()
             GestureType.THUMB_UP -> thumbUp()
             GestureType.THUMB_DOWN -> thumbDown()
+            GestureType.PINKY_UP -> pinkyUp()
+            GestureType.CALL_ME -> callMe()
             GestureType.ROCK_ON -> rockOn()
+            GestureType.SPIDERMAN -> spiderman()
             else -> openPalm()
         }
-        return if (pinchGapOverride != null && gesture != GestureType.PINCH && gesture != GestureType.OK_SIGN && gesture != GestureType.FIST && gesture != GestureType.THUMB_UP && gesture != GestureType.THUMB_DOWN) {
+        return if (pinchGapOverride != null &&
+            gesture == GestureType.OPEN_PALM
+        ) {
             applyPinchBlend(base, pinchGapOverride)
         } else {
             base
@@ -348,6 +362,180 @@ object SyntheticHandPoses {
     private fun thumbDown(): List<Vec3> = thumbUp().map { p ->
         Vec3(x = p.x, y = 1.0f - p.y, z = p.z)
     }
+
+    private fun fourFingers(): List<Vec3> = listOf(
+        Vec3(0.50f, 0.80f, 0.00f),
+        // Thumb tucked tightly across palm
+        Vec3(0.42f, 0.74f, -0.02f),
+        Vec3(0.42f, 0.65f, -0.04f),
+        Vec3(0.49f, 0.63f, -0.06f),
+        Vec3(0.56f, 0.65f, -0.07f),
+        // Index extended
+        Vec3(0.42f, 0.56f, 0.00f),
+        Vec3(0.39f, 0.43f, -0.01f),
+        Vec3(0.37f, 0.33f, -0.02f),
+        Vec3(0.36f, 0.24f, -0.03f),
+        // Middle extended
+        Vec3(0.50f, 0.54f, 0.00f),
+        Vec3(0.50f, 0.40f, -0.01f),
+        Vec3(0.50f, 0.29f, -0.02f),
+        Vec3(0.50f, 0.19f, -0.03f),
+        // Ring extended
+        Vec3(0.58f, 0.56f, 0.00f),
+        Vec3(0.60f, 0.42f, -0.01f),
+        Vec3(0.61f, 0.32f, -0.02f),
+        Vec3(0.62f, 0.23f, -0.03f),
+        // Pinky extended
+        Vec3(0.65f, 0.60f, 0.00f),
+        Vec3(0.69f, 0.49f, -0.01f),
+        Vec3(0.71f, 0.41f, -0.02f),
+        Vec3(0.73f, 0.33f, -0.03f)
+    )
+
+    private fun pinkyUp(): List<Vec3> = listOf(
+        Vec3(0.50f, 0.80f, 0.00f),
+        // Thumb tucked
+        Vec3(0.42f, 0.74f, -0.02f),
+        Vec3(0.40f, 0.64f, -0.04f),
+        Vec3(0.46f, 0.61f, -0.06f),
+        Vec3(0.51f, 0.62f, -0.07f),
+        // Index curled tightly
+        Vec3(0.42f, 0.56f, 0.00f),
+        Vec3(0.42f, 0.56f, -0.06f),
+        Vec3(0.43f, 0.67f, -0.08f),
+        Vec3(0.43f, 0.71f, -0.05f),
+        // Middle curled tightly
+        Vec3(0.50f, 0.55f, 0.00f),
+        Vec3(0.50f, 0.55f, -0.06f),
+        Vec3(0.50f, 0.67f, -0.08f),
+        Vec3(0.50f, 0.72f, -0.05f),
+        // Ring curled tightly
+        Vec3(0.57f, 0.57f, 0.00f),
+        Vec3(0.57f, 0.57f, -0.06f),
+        Vec3(0.57f, 0.68f, -0.08f),
+        Vec3(0.56f, 0.72f, -0.05f),
+        // Pinky extended straight up
+        Vec3(0.65f, 0.60f, 0.00f),
+        Vec3(0.68f, 0.47f, -0.01f),
+        Vec3(0.71f, 0.37f, -0.02f),
+        Vec3(0.73f, 0.27f, -0.03f)
+    )
+
+    private fun vulcan(): List<Vec3> = listOf(
+        Vec3(0.50f, 0.80f, 0.00f),
+        // Thumb extended outward
+        Vec3(0.41f, 0.75f, -0.02f),
+        Vec3(0.34f, 0.67f, -0.03f),
+        Vec3(0.28f, 0.58f, -0.04f),
+        Vec3(0.23f, 0.50f, -0.05f),
+        // Index extended angled left pair
+        Vec3(0.42f, 0.56f, 0.00f),
+        Vec3(0.37f, 0.43f, -0.01f),
+        Vec3(0.33f, 0.33f, -0.02f),
+        Vec3(0.29f, 0.24f, -0.03f),
+        // Middle extended close to index
+        Vec3(0.49f, 0.54f, 0.00f),
+        Vec3(0.44f, 0.40f, -0.01f),
+        Vec3(0.40f, 0.29f, -0.02f),
+        Vec3(0.36f, 0.19f, -0.03f),
+        // Ring extended far right (wide central V-gap from middle)
+        Vec3(0.57f, 0.56f, 0.00f),
+        Vec3(0.63f, 0.42f, -0.01f),
+        Vec3(0.68f, 0.32f, -0.02f),
+        Vec3(0.73f, 0.23f, -0.03f),
+        // Pinky extended close to ring
+        Vec3(0.65f, 0.60f, 0.00f),
+        Vec3(0.71f, 0.49f, -0.01f),
+        Vec3(0.76f, 0.40f, -0.02f),
+        Vec3(0.81f, 0.31f, -0.03f)
+    )
+
+    private fun callMe(): List<Vec3> = listOf(
+        Vec3(0.50f, 0.80f, 0.00f),
+        // Thumb extended straight outward
+        Vec3(0.41f, 0.74f, -0.02f),
+        Vec3(0.33f, 0.65f, -0.03f),
+        Vec3(0.26f, 0.56f, -0.04f),
+        Vec3(0.20f, 0.47f, -0.05f),
+        // Index curled tightly
+        Vec3(0.42f, 0.56f, 0.00f),
+        Vec3(0.42f, 0.56f, -0.06f),
+        Vec3(0.43f, 0.67f, -0.08f),
+        Vec3(0.43f, 0.71f, -0.05f),
+        // Middle curled tightly
+        Vec3(0.50f, 0.55f, 0.00f),
+        Vec3(0.50f, 0.55f, -0.06f),
+        Vec3(0.50f, 0.67f, -0.08f),
+        Vec3(0.50f, 0.72f, -0.05f),
+        // Ring curled tightly
+        Vec3(0.57f, 0.57f, 0.00f),
+        Vec3(0.57f, 0.57f, -0.06f),
+        Vec3(0.57f, 0.68f, -0.08f),
+        Vec3(0.56f, 0.72f, -0.05f),
+        // Pinky extended outward
+        Vec3(0.65f, 0.60f, 0.00f),
+        Vec3(0.70f, 0.48f, -0.01f),
+        Vec3(0.74f, 0.39f, -0.02f),
+        Vec3(0.78f, 0.30f, -0.03f)
+    )
+
+    private fun fingerGun(): List<Vec3> = listOf(
+        Vec3(0.50f, 0.80f, 0.00f),
+        // Thumb extended straight outward (L-shape)
+        Vec3(0.41f, 0.74f, -0.02f),
+        Vec3(0.32f, 0.66f, -0.03f),
+        Vec3(0.24f, 0.57f, -0.04f),
+        Vec3(0.18f, 0.49f, -0.05f),
+        // Index straight up
+        Vec3(0.43f, 0.56f, 0.00f),
+        Vec3(0.42f, 0.42f, -0.01f),
+        Vec3(0.41f, 0.31f, -0.02f),
+        Vec3(0.40f, 0.21f, -0.03f),
+        // Middle curled tightly
+        Vec3(0.50f, 0.55f, 0.00f),
+        Vec3(0.51f, 0.56f, -0.06f),
+        Vec3(0.51f, 0.67f, -0.08f),
+        Vec3(0.50f, 0.72f, -0.05f),
+        // Ring curled tightly
+        Vec3(0.57f, 0.57f, 0.00f),
+        Vec3(0.58f, 0.58f, -0.06f),
+        Vec3(0.58f, 0.68f, -0.08f),
+        Vec3(0.56f, 0.72f, -0.05f),
+        // Pinky curled tightly
+        Vec3(0.64f, 0.61f, 0.00f),
+        Vec3(0.64f, 0.61f, -0.06f),
+        Vec3(0.63f, 0.70f, -0.08f),
+        Vec3(0.62f, 0.73f, -0.05f)
+    )
+
+    private fun spiderman(): List<Vec3> = listOf(
+        Vec3(0.50f, 0.80f, 0.00f),
+        // Thumb extended outward
+        Vec3(0.41f, 0.74f, -0.02f),
+        Vec3(0.33f, 0.65f, -0.03f),
+        Vec3(0.26f, 0.56f, -0.04f),
+        Vec3(0.20f, 0.48f, -0.05f),
+        // Index extended straight up
+        Vec3(0.42f, 0.56f, 0.00f),
+        Vec3(0.39f, 0.42f, -0.01f),
+        Vec3(0.37f, 0.31f, -0.02f),
+        Vec3(0.35f, 0.21f, -0.03f),
+        // Middle curled tightly
+        Vec3(0.50f, 0.55f, 0.00f),
+        Vec3(0.50f, 0.56f, -0.06f),
+        Vec3(0.50f, 0.67f, -0.08f),
+        Vec3(0.50f, 0.72f, -0.05f),
+        // Ring curled tightly
+        Vec3(0.57f, 0.57f, 0.00f),
+        Vec3(0.57f, 0.58f, -0.06f),
+        Vec3(0.57f, 0.68f, -0.08f),
+        Vec3(0.56f, 0.72f, -0.05f),
+        // Pinky extended straight up
+        Vec3(0.65f, 0.60f, 0.00f),
+        Vec3(0.68f, 0.47f, -0.01f),
+        Vec3(0.71f, 0.37f, -0.02f),
+        Vec3(0.73f, 0.27f, -0.03f)
+    )
 
     private fun rockOn(): List<Vec3> = listOf(
         Vec3(0.50f, 0.80f, 0.00f),

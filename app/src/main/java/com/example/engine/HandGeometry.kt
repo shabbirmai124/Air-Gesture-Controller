@@ -132,8 +132,8 @@ object HandGeometry {
         val straightness = ((mcpAngle + ipAngle) / 360f).coerceIn(0f, 1f)
 
         val state = when {
-            mcpAngle > 142f && ipAngle > 140f && spreadToIndexMcp > 0.42f && spreadToPinky > 0.90f -> FingerState.EXTENDED
-            mcpAngle < 126f || ipAngle < 125f || spreadToIndexMcp < 0.30f -> FingerState.CURLED
+            mcpAngle > 134f && ipAngle > 130f && spreadToIndexMcp > 0.38f && spreadToPinky > 0.80f -> FingerState.EXTENDED
+            mcpAngle < 120f || ipAngle < 118f || spreadToIndexMcp < 0.28f -> FingerState.CURLED
             else -> FingerState.HALF
         }
 
@@ -175,7 +175,7 @@ object HandGeometry {
         val mcpToTipRatio = distance3D(mcp, tip) / palmScale
 
         val state = when {
-            pipAngle >= 145f && dipAngle >= 145f && extensionRatio >= 1.15f -> FingerState.EXTENDED
+            pipAngle >= 136f && dipAngle >= 136f && extensionRatio >= 1.12f -> FingerState.EXTENDED
             pipAngle <= 118f || extensionRatio <= 0.98f || mcpToTipRatio <= 0.42f -> FingerState.CURLED
             else -> FingerState.HALF
         }

@@ -43,6 +43,7 @@ class GesturePreferencesRepository(private val context: Context) {
     fun exportJson(config: GestureConfig): String = json.encodeToString(config)
 
     fun importJson(rawJson: String): Result<GestureConfig> = runCatching {
+        require(rawJson.length <= MAX_IMPORT_BYTES) { "Profile JSON exceeds maximum safe size." }
         val parsed = json.decodeFromString<GestureConfig>(rawJson)
         // Enforce safe bounds on imported profiles
         val safeEngage = parsed.pinchEngageThreshold.coerceIn(0.16f, 0.48f)
@@ -50,17 +51,19 @@ class GesturePreferencesRepository(private val context: Context) {
         parsed.copy(
             oneEuroMinCutoff = parsed.oneEuroMinCutoff.coerceIn(0.3f, 4.0f),
             oneEuroBeta = parsed.oneEuroBeta.coerceIn(0.002f, 0.20f),
-            detectionConfidence = parsed.detectionConfidence.coerceIn(0.25f, 0.92f),
-            trackingConfidence = parsed.trackingConfidence.coerceIn(0.25f, 0.92f),
+            detectionConfidence = parsed.detectionConfidence.coerceIn(0.20f, 0.92f),
+            trackingConfidence = parsed.trackingConfidence.coerceIn(0.20f, 0.92f),
             pinchEngageThreshold = safeEngage,
             pinchReleaseThreshold = safeRelease,
             debounceFrames = parsed.debounceFrames.coerceIn(2, 10),
             cooldownMs = parsed.cooldownMs.coerceIn(150L, 1500L),
-            swipeVelocityThreshold = parsed.swipeVelocityThreshold.coerceIn(1.0f, 4.5f)
+            swipeVelocityThreshold = parsed.swipeVelocityThreshold.coerceIn(1.0f, 4.5f),
+            quickDialNumber = com.example.control.SystemActionExecutor.sanitizeDialNumber(parsed.quickDialNumber)
         )
     }
 
     companion object {
         private val KEY_CONFIG_JSON = stringPreferencesKey("gesture_config_v1")
+        private const val MAX_IMPORT_BYTES = 16_384
     }
 }

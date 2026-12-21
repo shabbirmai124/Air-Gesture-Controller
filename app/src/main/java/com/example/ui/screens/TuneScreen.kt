@@ -26,6 +26,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -34,6 +36,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -41,6 +46,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -208,31 +214,95 @@ fun TuneScreen(
 
             item {
                 SectionCard(title = "MEDIAPIPE CONFIDENCE") {
+                    Text(
+                        text = "Lower thresholds detect hands faster in dim lighting. Changes apply live.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted
+                    )
                     TuneSlider(
                         label = "Detection",
                         valueText = "${(cfg.detectionConfidence * 100).toInt()}%",
                         value = cfg.detectionConfidence,
-                        range = 0.30f..0.90f,
+                        range = 0.20f..0.90f,
                         onValueChange = { v -> viewModel.updateConfig { it.copy(detectionConfidence = v) } }
                     )
                     TuneSlider(
                         label = "Tracking",
                         valueText = "${(cfg.trackingConfidence * 100).toInt()}%",
                         value = cfg.trackingConfidence,
-                        range = 0.30f..0.90f,
+                        range = 0.20f..0.90f,
                         onValueChange = { v -> viewModel.updateConfig { it.copy(trackingConfidence = v) } }
                     )
                 }
             }
 
             item {
-                SectionCard(title = "OVERLAY & HARDWARE") {
+                SectionCard(title = "OVERLAY & CAMERA") {
                     ToggleRow("Skeleton Overlay", cfg.showSkeleton) { v -> viewModel.updateConfig { it.copy(showSkeleton = v) } }
                     ToggleRow("Landmark Indices (0–20)", cfg.showLandmarkIndices) { v -> viewModel.updateConfig { it.copy(showLandmarkIndices = v) } }
                     ToggleRow("ROI Corner Brackets", cfg.showBoundingBox) { v -> viewModel.updateConfig { it.copy(showBoundingBox = v) } }
                     ToggleRow("Telemetry Bar", cfg.showTelemetryHud) { v -> viewModel.updateConfig { it.copy(showTelemetryHud = v) } }
                     ToggleRow("Haptic Feedback", cfg.hapticsEnabled) { v -> viewModel.updateConfig { it.copy(hapticsEnabled = v) } }
                     ToggleRow("Front Camera Default", cfg.useFrontCamera) { v -> viewModel.updateConfig { it.copy(useFrontCamera = v) } }
+                    ToggleRow("Mirror Front Preview & Skeleton", cfg.mirrorPreview) { v -> viewModel.updateConfig { it.copy(mirrorPreview = v) } }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    OutlinedButton(
+                        onClick = viewModel::resetConfigToDefaults,
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(1.dp, HairlineBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("restore_defaults_button")
+                    ) {
+                        Icon(Icons.Rounded.Restore, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Restore Default Settings", color = TextPrimary)
+                    }
+                }
+            }
+
+            item {
+                SectionCard(title = "SECURITY & PRIVACY") {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.VerifiedUser,
+                            contentDescription = "On-device security verified",
+                            tint = StatusOk,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "100% offline · Zero INTERNET permission · Cloud backup off",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StatusOk
+                        )
+                    }
+                    Text(
+                        text = "Camera frames are processed strictly in memory on this device and never recorded or transmitted. Dialer actions use ACTION_DIAL and never place calls without your tap.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted
+                    )
+                    ToggleRow("Block Screenshots (FLAG_SECURE)", cfg.screenPrivacySecure) { v ->
+                        viewModel.updateConfig { it.copy(screenPrivacySecure = v) }
+                    }
+                    OutlinedTextField(
+                        value = cfg.quickDialNumber,
+                        onValueChange = { raw ->
+                            viewModel.updateConfig {
+                                it.copy(quickDialNumber = com.example.control.SystemActionExecutor.sanitizeDialNumber(raw))
+                            }
+                        },
+                        label = { Text("Quick-Dial Number (for Phone Dialer gesture)") },
+                        placeholder = { Text("Optional digits e.g. +15550199") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("quick_dial_input")
+                    )
                 }
             }
 

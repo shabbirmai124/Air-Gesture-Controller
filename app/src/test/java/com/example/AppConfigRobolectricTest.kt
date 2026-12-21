@@ -82,4 +82,105 @@ class AppConfigRobolectricTest {
         val msg = executor.executeAction(SystemAction.CURSOR_CLICK, hapticsEnabled = false) {}
         assertTrue(msg.contains("Air Click #1"))
     }
+
+    @Test
+    fun `volume actions move audio level and respect bounds safely`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val executor = SystemActionExecutor(context)
+
+        val mid = executor.setVolumePercent(50)
+        val upMsg = executor.executeAction(SystemAction.VOLUME_UP, hapticsEnabled = false) {}
+        val afterUp = executor.currentSnapshot().volumePercent
+        assertTrue("Expected volume up message, got $upMsg", upMsg.contains("Volume ->"))
+        assertTrue("Expected volume >= $mid after VOLUME_UP, got $afterUp", afterUp >= mid)
+
+        val muteMsg = executor.executeAction(SystemAction.TOGGLE_MUTE, hapticsEnabled = false) {}
+        assertTrue(muteMsg.contains("Muted") || muteMsg.contains("Unmuted"))
+    }
+
+    @Test
+    fun `preferences import supports 20 percent confidence lower bound`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = GesturePreferencesRepository(context)
+        val low = """{"detectionConfidence": 0.12, "trackingConfidence": 0.20}"""
+        val parsed = repo.importJson(low).getOrThrow()
+        assertEquals(0.20f, parsed.detectionConfidence, 0.001f)
+        assertEquals(0.20f, parsed.trackingConfidence, 0.001f)
+    }
+
+    @Test
+    fun `manifest enforces offline-only permissions and disables backup`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val pm = context.packageManager
+        val pkgInfo = pm.getPackageInfo(
+            context.packageName,
+            android.content.pm.PackageManager.GET_PERMISSIONS
+        )
+        val perms = pkgInfo.requestedPermissions?.toSet() ?: emptySet()
+        assertTrue("Expected CAMERA permission", perms.contains(android.Manifest.permission.CAMERA))
+        assertTrue("INTERNET must NOT be requested", !perms.contains(android.Manifest.permission.INTERNET))
+        assertTrue("ACCESS_NETWORK_STATE must NOT be requested", !perms.contains(android.Manifest.permission.ACCESS_NETWORK_STATE))
+        assertTrue("CALL_PHONE must NOT be requested", !perms.contains(android.Manifest.permission.CALL_PHONE))
+        assertTrue("READ_EXTERNAL_STORAGE must NOT be requested", !perms.contains(android.Manifest.permission.READ_EXTERNAL_STORAGE))
+
+        val allowBackup = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_ALLOW_BACKUP) != 0
+        assertTrue("allowBackup must be false to prevent data extraction", !allowBackup)
+    }
+
+    @Test
+    fun `quick dial sanitization and json size limit protect against injection`() {
+        assertEquals("+15550199*#1", SystemActionExecutor.sanitizeDialNumber("tel:+1-555-0199;abc*#1"))
+        assertEquals(20, SystemActionExecutor.sanitizeDialNumber("1".repeat(45)).length)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = GesturePreferencesRepository(context)
+
+        val injected = """{"quickDialNumber": "+1555;alert(1)", "screenPrivacySecure": true}"""
+        val parsed = repo.importJson(injected).getOrThrow()
+        assertEquals("+15551", parsed.quickDialNumber)
+        assertTrue(parsed.screenPrivacySecure)
+
+        val oversized = "{\"pad\":\"" + "a".repeat(17_000) + "\"}"
+        assertTrue("Oversized JSON must be rejected", repo.importJson(oversized).isFailure)
+    }
+
+    @Test
+    fun `new hands-free phone actions execute safely and delegate torch handler`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val executor = SystemActionExecutor(context)
+
+        var torchCalls = 0
+        var torchState = false
+        val torchMsgOn = executor.executeAction(
+            action = SystemAction.TOGGLE_FLASHLIGHT,
+            hapticsEnabled = false,
+            onToggleTorchRequest = { enable ->
+                torchCalls += 1
+                torchState = enable
+                true
+            }
+        ) {}
+        assertEquals(1, torchCalls)
+        assertTrue(torchState)
+        assertTrue(torchMsgOn.contains("ON"))
+
+        val dialMsg = executor.executeAction(
+            action = SystemAction.OPEN_DIALER,
+            hapticsEnabled = false,
+            quickDialNumber = "+15550199"
+        ) {}
+        assertTrue(dialMsg.isNotBlank())
+
+        val musicMsg = executor.executeAction(SystemAction.OPEN_MUSIC_APP, hapticsEnabled = false) {}
+        assertTrue(musicMsg.isNotBlank())
+
+        val camMsg = executor.executeAction(SystemAction.OPEN_CAMERA_APP, hapticsEnabled = false) {}
+        assertTrue(camMsg.isNotBlank())
+
+        val assistMsg = executor.executeAction(SystemAction.OPEN_ASSISTANT, hapticsEnabled = false) {}
+        assertTrue(assistMsg.isNotBlank())
+
+        val homeMsg = executor.executeAction(SystemAction.GO_HOME, hapticsEnabled = false) {}
+        assertTrue(homeMsg.isNotBlank())
+    }
 }

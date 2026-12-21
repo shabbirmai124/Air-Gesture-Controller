@@ -1,12 +1,18 @@
 package com.example.control
 
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.MediaStore
 import android.view.KeyEvent
 import androidx.compose.runtime.Immutable
 import com.example.engine.SystemAction
@@ -23,20 +29,26 @@ data class SystemControlSnapshot(
     val cursorX: Float = 0.5f,
     val cursorY: Float = 0.5f,
     val cursorClickCount: Int = 0,
-    val scrollPosition: Int = 50
+    val scrollPosition: Int = 50,
+    val isTorchOn: Boolean = false
 )
 
 /**
- * Executes real Android hardware/media actions with zero prohibited permissions:
+ * Executes real, Play-policy-compliant Android hardware & app commands with zero dangerous extra permissions:
  * - AudioManager STREAM_MUSIC volume & mute control
  * - AudioManager media key dispatch (Play/Pause, Next, Previous)
  * - Safe Activity window brightness (0.05..1.0)
  * - Tactile haptic pulse via Vibrator / VibrationEffect
+ * - Safe implicit Intents: Phone Dialer (ACTION_DIAL, never auto-calls), Music app, Camera app,
+ *   Voice Assistant, Home Screen, and rear Flashlight toggle (CameraX-aware fallback to CameraManager)
  */
 class SystemActionExecutor(private val context: Context) {
 
     private val audioManager: AudioManager =
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
+    private val cameraManager: CameraManager? =
+        context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
 
     private val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
@@ -46,12 +58,13 @@ class SystemActionExecutor(private val context: Context) {
         context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
     }
 
-    private var savedNonZeroVolume: Int = currentVolumeStep().coerceAtLeast(1)
-    private var virtualBrightness: Float = 0.65f
-    private var virtualPlaying: Boolean = true
-    private var virtualTrackIndex: Int = 0
-    private var virtualScrollPos: Int = 50
-    private var cursorClicks: Int = 0
+    @Volatile private var savedNonZeroVolume: Int = currentVolumeStep().coerceAtLeast(1)
+    @Volatile private var virtualBrightness: Float = 0.65f
+    @Volatile private var virtualPlaying: Boolean = true
+    @Volatile private var virtualTrackIndex: Int = 0
+    @Volatile private var virtualScrollPos: Int = 50
+    @Volatile private var cursorClicks: Int = 0
+    @Volatile private var torchOn: Boolean = false
 
     fun currentSnapshot(cursorX: Float = 0.5f, cursorY: Float = 0.5f): SystemControlSnapshot {
         val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
@@ -67,7 +80,8 @@ class SystemActionExecutor(private val context: Context) {
             cursorX = cursorX,
             cursorY = cursorY,
             cursorClickCount = cursorClicks,
-            scrollPosition = virtualScrollPos
+            scrollPosition = virtualScrollPos,
+            isTorchOn = torchOn
         )
     }
 
@@ -92,20 +106,42 @@ class SystemActionExecutor(private val context: Context) {
     fun executeAction(
         action: SystemAction,
         hapticsEnabled: Boolean,
+        quickDialNumber: String = "",
+        onToggleTorchRequest: ((enable: Boolean) -> Boolean)? = null,
         onBrightnessChanged: (Float) -> Unit
     ): String {
         if (action == SystemAction.NONE) return "Mapped to None"
-        if (hapticsEnabled) pulseHaptic(isStrong = action == SystemAction.TOGGLE_MUTE || action == SystemAction.TOGGLE_ARM)
+        if (hapticsEnabled) {
+            pulseHaptic(
+                isStrong = action == SystemAction.TOGGLE_MUTE ||
+                    action == SystemAction.TOGGLE_ARM ||
+                    action == SystemAction.OPEN_DIALER
+            )
+        }
 
         return when (action) {
             SystemAction.VOLUME_UP -> {
+                val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                val curStep = currentVolumeStep()
                 val snap = currentSnapshot()
-                val next = setVolumePercent(snap.volumePercent + 10)
+                var next = setVolumePercent(snap.volumePercent + 10)
+                if (currentVolumeStep() == curStep && curStep < maxVol) {
+                    runCatching { audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, curStep + 1, 0) }
+                    savedNonZeroVolume = (curStep + 1).coerceAtLeast(1)
+                    next = (((curStep + 1).toFloat() / maxVol.toFloat()) * 100f).roundToInt()
+                }
                 "Volume -> $next%"
             }
             SystemAction.VOLUME_DOWN -> {
+                val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                val curStep = currentVolumeStep()
                 val snap = currentSnapshot()
-                val next = setVolumePercent(snap.volumePercent - 10)
+                var next = setVolumePercent(snap.volumePercent - 10)
+                if (currentVolumeStep() == curStep && curStep > 0) {
+                    runCatching { audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, curStep - 1, 0) }
+                    if (curStep - 1 > 0) savedNonZeroVolume = curStep - 1
+                    next = (((curStep - 1).toFloat() / maxVol.toFloat()) * 100f).roundToInt()
+                }
                 "Volume -> $next%"
             }
             SystemAction.TOGGLE_MUTE -> {
@@ -159,8 +195,85 @@ class SystemActionExecutor(private val context: Context) {
                 virtualScrollPos = (virtualScrollPos + 16).coerceIn(0, 100)
                 "Scroll Down -> $virtualScrollPos%"
             }
+            SystemAction.OPEN_MUSIC_APP -> {
+                val intent = Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_APP_MUSIC)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                launchSafely(intent, "Opened Music App", "No music app found")
+            }
+            SystemAction.OPEN_DIALER -> {
+                val clean = sanitizeDialNumber(quickDialNumber)
+                val intent = Intent(Intent.ACTION_DIAL).apply {
+                    if (clean.isNotEmpty()) {
+                        data = Uri.parse("tel:$clean")
+                    }
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val okLabel = if (clean.isNotEmpty()) "Dialer ready ($clean)" else "Opened Phone Dialer"
+                launchSafely(intent, okLabel, "Dialer unavailable")
+            }
+            SystemAction.OPEN_CAMERA_APP -> {
+                val intent = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                launchSafely(intent, "Opened Camera App", "Camera app unavailable")
+            }
+            SystemAction.OPEN_ASSISTANT -> {
+                val intent = Intent(Intent.ACTION_VOICE_COMMAND).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                launchSafely(intent, "Voice Assistant Opened", "No voice assistant found")
+            }
+            SystemAction.TOGGLE_FLASHLIGHT -> toggleFlashlight(onToggleTorchRequest)
+            SystemAction.GO_HOME -> {
+                val intent = Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_HOME)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                launchSafely(intent, "Home Screen", "Unable to open Home")
+            }
             SystemAction.TOGGLE_ARM -> "Control Lock Toggled"
             SystemAction.NONE -> "No Action"
+        }
+    }
+
+    private fun toggleFlashlight(onToggleTorchRequest: ((enable: Boolean) -> Boolean)?): String {
+        val next = !torchOn
+        // Prefer CameraX torch controller when the live camera session holds the rear camera
+        val handledByCameraX = onToggleTorchRequest?.invoke(next) == true
+        if (handledByCameraX) {
+            torchOn = next
+            return if (next) "Flashlight ON" else "Flashlight OFF"
+        }
+        return try {
+            val cm = cameraManager ?: return "Flashlight unavailable"
+            val flashCamId = cm.cameraIdList.firstOrNull { id ->
+                val chars = cm.getCameraCharacteristics(id)
+                val facing = chars.get(CameraCharacteristics.LENS_FACING)
+                val hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                hasFlash && facing == CameraCharacteristics.LENS_FACING_BACK
+            } ?: cm.cameraIdList.firstOrNull { id ->
+                cm.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            } ?: return "No flash hardware"
+            cm.setTorchMode(flashCamId, next)
+            torchOn = next
+            if (next) "Flashlight ON" else "Flashlight OFF"
+        } catch (_: Throwable) {
+            "Flashlight busy (switch to rear cam)"
+        }
+    }
+
+    private fun launchSafely(intent: Intent, successMessage: String, fallbackMessage: String): String {
+        return try {
+            context.startActivity(intent)
+            successMessage
+        } catch (_: ActivityNotFoundException) {
+            fallbackMessage
+        } catch (_: SecurityException) {
+            fallbackMessage
+        } catch (_: Throwable) {
+            fallbackMessage
         }
     }
 
@@ -196,5 +309,16 @@ class SystemActionExecutor(private val context: Context) {
 
     companion object {
         const val DEMO_TRACK_COUNT = 5
+        private const val MAX_DIAL_LENGTH = 20
+
+        /**
+         * Strictly sanitizes quick-dial phone input so only safe dialer characters remain
+         * (prevents URI/scheme injection from imported JSON profiles).
+         */
+        fun sanitizeDialNumber(raw: String): String {
+            return raw
+                .filter { it.isDigit() || it == '+' || it == '*' || it == '#' }
+                .take(MAX_DIAL_LENGTH)
+        }
     }
 }

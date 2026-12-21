@@ -60,7 +60,13 @@ enum class SystemAction(val displayName: String, val shortCode: String) {
     CURSOR_CLICK("Air Cursor Click", "CLK"),
     SCROLL_UP("Scroll Feed Up", "SCR↑"),
     SCROLL_DOWN("Scroll Feed Down", "SCR↓"),
-    TOGGLE_ARM("Arm / Standby Toggle", "LOCK")
+    TOGGLE_ARM("Arm / Standby Toggle", "LOCK"),
+    OPEN_MUSIC_APP("Open Music App", "MUS"),
+    OPEN_DIALER("Open Phone Dialer", "CALL"),
+    OPEN_CAMERA_APP("Open Camera App", "CAM"),
+    OPEN_ASSISTANT("Voice Assistant", "VOX"),
+    TOGGLE_FLASHLIGHT("Toggle Flashlight", "TORCH"),
+    GO_HOME("Go to Home Screen", "HOME")
 }
 
 @Serializable
@@ -204,13 +210,15 @@ data class GestureConfig(
     val hapticsEnabled: Boolean = true,
     val oneEuroMinCutoff: Float = 1.2f,
     val oneEuroBeta: Float = 0.04f,
-    val detectionConfidence: Float = 0.60f,
-    val trackingConfidence: Float = 0.55f,
+    val detectionConfidence: Float = 0.50f,
+    val trackingConfidence: Float = 0.45f,
     val pinchEngageThreshold: Float = 0.30f,
     val pinchReleaseThreshold: Float = 0.44f,
     val debounceFrames: Int = 4,
     val cooldownMs: Long = 450L,
-    val swipeVelocityThreshold: Float = 1.9f,
+    val swipeVelocityThreshold: Float = 1.75f,
+    val screenPrivacySecure: Boolean = false,
+    val quickDialNumber: String = "",
     val mappings: Map<GestureType, SystemAction> = defaultMappings()
 ) {
     companion object {

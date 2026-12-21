@@ -7,27 +7,30 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.control.SystemActionExecutor
 import com.example.control.SystemControlSnapshot
+import com.example.cv.EmptyFrameTelemetry
 import com.example.cv.FrameDimensions
 import com.example.cv.RawHandDetection
 import com.example.data.GesturePreferencesRepository
+import com.example.engine.ControlMode
 import com.example.engine.GestureClassifier
 import com.example.engine.GestureConfig
 import com.example.engine.GestureEventEntry
 import com.example.engine.GestureFrameOutput
 import com.example.engine.GestureType
+import com.example.engine.SwipeTelemetry
 import com.example.engine.SyntheticHandPoses
 import com.example.engine.SystemAction
 import com.example.engine.TrackingSource
 import com.example.engine.Vec3
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.sin
@@ -101,8 +104,9 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
     )
     val uiState: StateFlow<AirGestureUiState> = _uiState.asStateFlow()
 
+    // Strictly main-thread serialized state (all camera callbacks marshal onto Main.immediate)
     private var eventIdCounter = 1L
-    private val timeFormatter = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+    private val timeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss.SSS")
 
     // Smooth morphing state for Simulation Lab
     private var currentSimLandmarks: List<Vec3> = SyntheticHandPoses.poseFor(GestureType.OPEN_PALM)
@@ -121,6 +125,7 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
     private var lastPinchControlY: Float? = null
     private var lastPinchVolumeAccum: Float = 0f
     private var lastPinchBrightnessAccum: Float = 0f
+    private var torchToggleHandler: ((Boolean) -> Boolean)? = null
 
     init {
         viewModelScope.launch {
@@ -137,11 +142,12 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val startTime = SystemClock.uptimeMillis()
             while (true) {
-                val shouldTickSim = _uiState.value.isLabActive ||
-                    _uiState.value.useSimInTrack ||
-                    (_uiState.value.calibration.phase != CalibrationPhase.IDLE &&
-                        _uiState.value.calibration.phase != CalibrationPhase.COMPLETE &&
-                        _uiState.value.latestCameraFrame?.metrics == null)
+                val cur = _uiState.value
+                val shouldTickSim = cur.isLabActive ||
+                    cur.useSimInTrack ||
+                    (cur.calibration.phase != CalibrationPhase.IDLE &&
+                        cur.calibration.phase != CalibrationPhase.COMPLETE &&
+                        cur.latestCameraFrame?.metrics == null)
 
                 if (shouldTickSim) {
                     tickSimulation(SystemClock.uptimeMillis(), startTime)
@@ -152,8 +158,7 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun tickSimulation(nowMs: Long, startMs: Long) {
-        val state = _uiState.value
-        val controls = state.simControls
+        val controls = _uiState.value.simControls
 
         // Handle auto-sequence showcase cycle across all 10 static poses
         if (controls.autoSequence && nowMs - autoSeqLastSwitchMs >= 2100L) {
@@ -165,10 +170,10 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
-        val activePose = _uiState.value.simControls.selectedPose
+        val activeControls = _uiState.value.simControls
         val target = SyntheticHandPoses.poseFor(
-            gesture = activePose,
-            pinchGapOverride = _uiState.value.simControls.pinchGapOverride
+            gesture = activeControls.selectedPose,
+            pinchGapOverride = activeControls.pinchGapOverride
         )
 
         // Check active swipe animation trajectory
@@ -180,7 +185,6 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
             if (elapsed >= 1f) {
                 simSwipeAnimType = null
             } else {
-                // Smooth fast sweep across palm widths
                 val wave = sin(elapsed * Math.PI).toFloat() * 0.28f
                 when (activeSwipe) {
                     GestureType.SWIPE_RIGHT -> swipeOffX = (elapsed - 0.5f) * 0.52f
@@ -189,16 +193,13 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
                     GestureType.SWIPE_DOWN -> swipeOffY = (elapsed - 0.5f) * 0.44f
                     else -> {}
                 }
-                if (wave > 0f) {
-                    // subtle natural arc
-                    swipeOffY += if (activeSwipe == GestureType.SWIPE_LEFT || activeSwipe == GestureType.SWIPE_RIGHT) {
-                        -wave * 0.04f
-                    } else 0f
+                if (wave > 0f && (activeSwipe == GestureType.SWIPE_LEFT || activeSwipe == GestureType.SWIPE_RIGHT)) {
+                    swipeOffY -= wave * 0.04f
                 }
             }
         }
 
-        val (breathX, breathY) = if (!controls.isDraggingPalm && activeSwipe == null) {
+        val (breathX, breathY) = if (!activeControls.isDraggingPalm && activeSwipe == null) {
             SyntheticHandPoses.idleBreathOffset((nowMs - startMs) / 1000f)
         } else 0f to 0f
 
@@ -206,9 +207,9 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
             current = currentSimLandmarks,
             target = target,
             morphAlpha = 0.28f,
-            offsetX = (controls.palmOffsetX + swipeOffX + breathX).coerceIn(-0.38f, 0.38f),
-            offsetY = (controls.palmOffsetY + swipeOffY + breathY).coerceIn(-0.32f, 0.32f),
-            scaleFactor = controls.handScale,
+            offsetX = (activeControls.palmOffsetX + swipeOffX + breathX).coerceIn(-0.38f, 0.38f),
+            offsetY = (activeControls.palmOffsetY + swipeOffY + breathY).coerceIn(-0.32f, 0.32f),
+            scaleFactor = activeControls.handScale,
             jitterAmplitude = 0f
         )
         currentSimLandmarks = morphed
@@ -216,10 +217,10 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
         // Inject configurable sensor jitter noise before feeding One-Euro filter
         val noisyFrame = SyntheticHandPoses.transform(
             landmarks = morphed,
-            jitterAmplitude = controls.jitterNoise
+            jitterAmplitude = activeControls.jitterNoise
         )
 
-        val simLatency = 6.2f + (controls.jitterNoise * 90f)
+        val simLatency = 6.2f + (activeControls.jitterNoise * 90f)
         val output = simClassifier.processFrame(
             rawLandmarks = noisyFrame,
             handedness = "Right",
@@ -231,31 +232,56 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
         handleFrameOutput(output)
     }
 
-    fun onCameraDetection(detection: RawHandDetection?) {
-        val nowMs = SystemClock.uptimeMillis()
-        val output = if (detection == null) {
-            cameraClassifier.processNoHand(nowMs, 0f, TrackingSource.CAMERA)
-        } else {
+    /**
+     * Thread-safe entrypoint from MediaPipe LIVE_STREAM callback thread.
+     * Marshals onto Main.immediate so all state, classifier, and calibration mutations stay serialized.
+     */
+    fun onCameraDetection(detection: RawHandDetection) {
+        viewModelScope.launch(Dispatchers.Main.immediate) {
             _uiState.update {
                 it.copy(
                     frameDimensions = FrameDimensions(
                         width = detection.frameWidth,
                         height = detection.frameHeight,
                         isFrontCamera = detection.isFrontCamera,
-                        mirrorHorizontal = it.config.mirrorPreview
+                        mirrorHorizontal = detection.mirrorHorizontal
                     ),
                     cameraError = null
                 )
             }
-            cameraClassifier.processFrame(
+            val output = cameraClassifier.processFrame(
                 rawLandmarks = detection.landmarks,
                 handedness = detection.handedness,
                 timestampMs = detection.timestampMs,
                 inferenceLatencyMs = detection.latencyMs,
                 source = TrackingSource.CAMERA
             )
+            handleFrameOutput(output)
         }
-        handleFrameOutput(output)
+    }
+
+    /**
+     * Thread-safe entrypoint for empty camera frames so FPS & latency stay live even without a hand in view.
+     */
+    fun onCameraNoHand(telemetry: EmptyFrameTelemetry) {
+        viewModelScope.launch(Dispatchers.Main.immediate) {
+            _uiState.update {
+                it.copy(
+                    frameDimensions = FrameDimensions(
+                        width = telemetry.frameWidth,
+                        height = telemetry.frameHeight,
+                        isFrontCamera = telemetry.isFrontCamera,
+                        mirrorHorizontal = telemetry.mirrorHorizontal
+                    )
+                )
+            }
+            val output = cameraClassifier.processNoHand(
+                timestampMs = telemetry.timestampMs,
+                inferenceLatencyMs = telemetry.latencyMs,
+                source = TrackingSource.CAMERA
+            )
+            handleFrameOutput(output)
+        }
     }
 
     private fun handleFrameOutput(output: GestureFrameOutput) {
@@ -297,19 +323,23 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
 
             // Continuous Pinch-Drag Volume / Brightness modulation when armed
             if (cfg.isArmed && output.isPinchLatched && output.metrics != null &&
-                (cfg.controlMode == com.example.engine.ControlMode.VOLUME ||
-                    cfg.controlMode == com.example.engine.ControlMode.BRIGHTNESS)
+                (cfg.controlMode == ControlMode.VOLUME || cfg.controlMode == ControlMode.BRIGHTNESS)
             ) {
                 val curY = output.metrics.indexTip.y
                 val prevY = lastPinchControlY
                 if (prevY != null) {
                     val deltaUp = (prevY - curY) * 165f // moving hand UP increases value
                     if (abs(deltaUp) > 0.4f) {
-                        if (cfg.controlMode == com.example.engine.ControlMode.VOLUME) {
+                        if (cfg.controlMode == ControlMode.VOLUME) {
                             lastPinchVolumeAccum = (lastPinchVolumeAccum + deltaUp).coerceIn(0f, 100f)
                             val applied = executor.setVolumePercent(lastPinchVolumeAccum.toInt())
                             _uiState.update {
-                                it.copy(systemSnapshot = executor.currentSnapshot(it.systemSnapshot.cursorX, it.systemSnapshot.cursorY).copy(volumePercent = applied))
+                                it.copy(
+                                    systemSnapshot = executor.currentSnapshot(
+                                        it.systemSnapshot.cursorX,
+                                        it.systemSnapshot.cursorY
+                                    ).copy(volumePercent = applied)
+                                )
                             }
                         } else {
                             lastPinchBrightnessAccum = (lastPinchBrightnessAccum + deltaUp).coerceIn(5f, 100f)
@@ -317,14 +347,18 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
                             _uiState.update {
                                 it.copy(
                                     windowBrightness = b,
-                                    systemSnapshot = executor.currentSnapshot(it.systemSnapshot.cursorX, it.systemSnapshot.cursorY)
+                                    systemSnapshot = executor.currentSnapshot(
+                                        it.systemSnapshot.cursorX,
+                                        it.systemSnapshot.cursorY
+                                    )
                                 )
                             }
                         }
                     }
                 } else {
-                    lastPinchVolumeAccum = state.systemSnapshot.volumePercent.toFloat()
-                    lastPinchBrightnessAccum = state.systemSnapshot.brightnessPercent.toFloat()
+                    val latestSnap = _uiState.value.systemSnapshot
+                    lastPinchVolumeAccum = latestSnap.volumePercent.toFloat()
+                    lastPinchBrightnessAccum = latestSnap.brightnessPercent.toFloat()
                 }
                 lastPinchControlY = curY
             } else {
@@ -338,19 +372,18 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
-        // Update oscilloscope velocity history
-        val newHistory = if (isPrimary) {
-            val next = state.velocityHistory + VelocitySample(output.rawTipSpeed, output.filteredTipSpeed)
-            if (next.size > 48) next.drop(next.size - 48) else next
-        } else {
-            state.velocityHistory
-        }
-
-        _uiState.update {
-            if (output.source == TrackingSource.CAMERA) {
-                it.copy(latestCameraFrame = output, velocityHistory = newHistory)
+        // Atomically append oscilloscope velocity history inside update{}
+        _uiState.update { current ->
+            val newHistory = if (isPrimary) {
+                val next = current.velocityHistory + VelocitySample(output.rawTipSpeed, output.filteredTipSpeed)
+                if (next.size > 48) next.drop(next.size - 48) else next
             } else {
-                it.copy(latestSimFrame = output, velocityHistory = newHistory)
+                current.velocityHistory
+            }
+            if (output.source == TrackingSource.CAMERA) {
+                current.copy(latestCameraFrame = output, velocityHistory = newHistory)
+            } else {
+                current.copy(latestSimFrame = output, velocityHistory = newHistory)
             }
         }
     }
@@ -359,10 +392,14 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
         val cfg = _uiState.value.config
         val mappedAction = cfg.mappings[gesture] ?: SystemAction.NONE
 
-        // Allow ROCK_ON (or whatever is mapped to TOGGLE_ARM) to toggle armed state even while in Standby
+        // Safety gate: ROCK_ON (or whatever is mapped to TOGGLE_ARM) can toggle armed state even while in Standby
         val canRun = cfg.isArmed || mappedAction == SystemAction.TOGGLE_ARM
         val detail: String
         var rippleBump = 0
+
+        val isContinuousPinchDragMode = gesture == GestureType.PINCH &&
+            mappedAction == SystemAction.CURSOR_CLICK &&
+            (cfg.controlMode == ControlMode.VOLUME || cfg.controlMode == ControlMode.BRIGHTNESS)
 
         if (!canRun) {
             detail = "Standby (Disarmed)"
@@ -371,10 +408,19 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
             updateConfig { it.copy(isArmed = nextArmed) }
             if (cfg.hapticsEnabled) executor.pulseHaptic(isStrong = true)
             detail = if (nextArmed) "System ARMED" else "System STANDBY"
+        } else if (isContinuousPinchDragMode) {
+            if (cfg.hapticsEnabled) executor.pulseHaptic(isStrong = false)
+            detail = if (cfg.controlMode == ControlMode.VOLUME) {
+                "Pinch Volume Drag Active"
+            } else {
+                "Pinch Brightness Drag Active"
+            }
         } else {
             detail = executor.executeAction(
                 action = mappedAction,
                 hapticsEnabled = cfg.hapticsEnabled,
+                quickDialNumber = cfg.quickDialNumber,
+                onToggleTorchRequest = torchToggleHandler,
                 onBrightnessChanged = { b ->
                     _uiState.update { it.copy(windowBrightness = b) }
                 }
@@ -384,7 +430,7 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
 
         val entry = GestureEventEntry(
             id = eventIdCounter++,
-            timestampFormatted = timeFormatter.format(Date()),
+            timestampFormatted = LocalTime.now().format(timeFormatter),
             gesture = gesture,
             action = mappedAction,
             confidencePct = (output.confidence * 100f).toInt().coerceIn(0, 100),
@@ -407,12 +453,31 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
 
     // --- Public UI Controls ---
 
+    fun registerTorchHandler(handler: ((Boolean) -> Boolean)?) {
+        torchToggleHandler = handler
+    }
+
+    fun resetCameraTracker() {
+        cameraClassifier.reset()
+        lastPinchControlY = null
+        _uiState.update { it.copy(latestCameraFrame = null) }
+    }
+
     fun setLabActive(active: Boolean) {
+        lastPinchControlY = null
         _uiState.update { it.copy(isLabActive = active) }
     }
 
     fun setUseSimInTrack(useSim: Boolean) {
-        _uiState.update { it.copy(useSimInTrack = useSim) }
+        cameraClassifier.reset()
+        simClassifier.reset()
+        lastPinchControlY = null
+        _uiState.update {
+            it.copy(
+                useSimInTrack = useSim,
+                latestCameraFrame = if (useSim) null else it.latestCameraFrame
+            )
+        }
     }
 
     fun setActiveDelegate(delegate: String) {
@@ -494,7 +559,26 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
         simSwipeAnimStartMs = SystemClock.uptimeMillis()
         val nowMs = SystemClock.uptimeMillis()
         simClassifier.triggerManualSwipe(swipeType, nowMs)
-        val simOut = _uiState.value.latestSimFrame ?: return
+        val simOut = _uiState.value.latestSimFrame ?: GestureFrameOutput(
+            timestampMs = nowMs,
+            source = TrackingSource.SIMULATION,
+            handedness = "Right",
+            rawLandmarks = emptyList(),
+            smoothedLandmarks = emptyList(),
+            metrics = null,
+            rawGesture = swipeType,
+            stableGesture = swipeType,
+            committedEvent = swipeType,
+            confidence = 0.94f,
+            isPinchLatched = false,
+            debounceProgress = 1f,
+            cooldownRemainingMs = 0L,
+            swipe = SwipeTelemetry(lastDetectedSwipe = swipeType),
+            inferenceLatencyMs = 6.2f,
+            fps = 30f,
+            rawTipSpeed = 0f,
+            filteredTipSpeed = 0f
+        )
         dispatchGestureEvent(
             swipeType,
             simOut.copy(
@@ -529,7 +613,7 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
             isPinchLatched = gesture == GestureType.PINCH,
             debounceProgress = 1f,
             cooldownRemainingMs = 0L,
-            swipe = com.example.engine.SwipeTelemetry(),
+            swipe = SwipeTelemetry(),
             inferenceLatencyMs = 6.0f,
             fps = 30f,
             rawTipSpeed = 0f,
@@ -556,9 +640,12 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun manualExecute(action: SystemAction) {
+        val cfg = _uiState.value.config
         val detail = executor.executeAction(
             action = action,
-            hapticsEnabled = _uiState.value.config.hapticsEnabled,
+            hapticsEnabled = cfg.hapticsEnabled,
+            quickDialNumber = cfg.quickDialNumber,
+            onToggleTorchRequest = torchToggleHandler,
             onBrightnessChanged = { b -> _uiState.update { it.copy(windowBrightness = b) } }
         )
         _uiState.update {
@@ -571,13 +658,24 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun updateConfig(transform: (GestureConfig) -> GestureConfig) {
-        val updated = transform(_uiState.value.config)
+        val prev = _uiState.value.config
+        val updated = transform(prev)
         val safeEngage = updated.pinchEngageThreshold.coerceIn(0.16f, 0.48f)
         val safeRelease = max(updated.pinchReleaseThreshold, safeEngage + 0.08f).coerceAtMost(0.72f)
         val normalized = updated.copy(
+            detectionConfidence = updated.detectionConfidence.coerceIn(0.20f, 0.92f),
+            trackingConfidence = updated.trackingConfidence.coerceIn(0.20f, 0.92f),
             pinchEngageThreshold = safeEngage,
-            pinchReleaseThreshold = safeRelease
+            pinchReleaseThreshold = safeRelease,
+            quickDialNumber = SystemActionExecutor.sanitizeDialNumber(updated.quickDialNumber)
         )
+        if (normalized.controlMode != prev.controlMode || !normalized.isArmed) {
+            lastPinchControlY = null
+        }
+        if (normalized.useFrontCamera != prev.useFrontCamera || normalized.mirrorPreview != prev.mirrorPreview) {
+            cameraClassifier.reset()
+            lastPinchControlY = null
+        }
         cameraClassifier.updateConfig(normalized)
         simClassifier.updateConfig(normalized)
         _uiState.update { it.copy(config = normalized) }
@@ -594,6 +692,8 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
 
     fun resetConfigToDefaults() {
         updateConfig { GestureConfig() }
+        cameraClassifier.reset()
+        simClassifier.reset()
         _uiState.update {
             it.copy(
                 lastBannerMessage = "Defaults Restored",
@@ -630,7 +730,7 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update {
             it.copy(calibration = CalibrationState(phase = CalibrationPhase.OPEN_PALM, progress = 0f))
         }
-        if (_uiState.value.isLabActive || _uiState.value.latestCameraFrame?.metrics == null) {
+        if (_uiState.value.isLabActive || _uiState.value.useSimInTrack || _uiState.value.latestCameraFrame?.metrics == null) {
             selectSimPose(GestureType.OPEN_PALM)
         }
     }
@@ -670,7 +770,7 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
                 calibOpenPinchSamples.add(metrics.pinchRatio)
                 if (elapsed >= duration) {
                     calibPhaseStartMs = nowMs
-                    if (_uiState.value.isLabActive || _uiState.value.latestCameraFrame?.metrics == null) {
+                    if (_uiState.value.isLabActive || _uiState.value.useSimInTrack || _uiState.value.latestCameraFrame?.metrics == null) {
                         selectSimPose(GestureType.PINCH)
                     }
                     _uiState.update {
@@ -691,7 +791,7 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
                 calibClosedPinchSamples.add(metrics.pinchRatio)
                 if (elapsed >= duration) {
                     calibPhaseStartMs = nowMs
-                    if (_uiState.value.isLabActive || _uiState.value.latestCameraFrame?.metrics == null) {
+                    if (_uiState.value.isLabActive || _uiState.value.useSimInTrack || _uiState.value.latestCameraFrame?.metrics == null) {
                         selectSimPose(GestureType.POINT)
                     }
                     _uiState.update {

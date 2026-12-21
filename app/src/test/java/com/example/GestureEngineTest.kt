@@ -248,4 +248,94 @@ class GestureEngineTest {
         val leftMirrored = CoordinateMapper.toCanvasOffset(Vec3(0.2f, 0.5f), 1000f, 1000f, FrameDimensions(100, 100), applyMirror = true)
         assertEquals(800f, leftMirrored.x, 0.5f)
     }
+
+    @Test
+    fun `compact fist with thumb close to curled index classifies as FIST not PINCH`() {
+        val fist = SyntheticHandPoses.poseFor(GestureType.FIST).toMutableList()
+        // Force thumb tip right next to curled index tip (pinchRatio < 0.20)
+        fist[4] = Vec3(fist[8].x + 0.01f, fist[8].y - 0.01f, fist[8].z)
+        val classifier = GestureClassifier(GestureConfig(debounceFrames = 2, pinchEngageThreshold = 0.30f))
+        val last = runStableFrames(classifier, fist, startMs = 500L, count = 6).last()
+        assertEquals("Closed fist must not trigger PINCH", GestureType.FIST, last.stableGesture)
+    }
+
+    @Test
+    fun `all static poses remain accurate under realistic wrist tilt rotation`() {
+        fun rotatePose(points: List<Vec3>, angleDeg: Float): List<Vec3> {
+            val rad = Math.toRadians(angleDeg.toDouble())
+            val cosA = kotlin.math.cos(rad).toFloat()
+            val sinA = kotlin.math.sin(rad).toFloat()
+            val cx = 0.5f
+            val cy = 0.55f
+            return points.map { p ->
+                val dx = p.x - cx
+                val dy = p.y - cy
+                Vec3(
+                    x = (cx + dx * cosA - dy * sinA).coerceIn(0.02f, 0.98f),
+                    y = (cy + dx * sinA + dy * cosA).coerceIn(0.02f, 0.98f),
+                    z = p.z
+                )
+            }
+        }
+
+        val angles = listOf(-20f, 20f)
+        for (angle in angles) {
+            for (expected in SyntheticHandPoses.availablePoses) {
+                val classifier = GestureClassifier(GestureConfig(debounceFrames = 3))
+                val tilted = rotatePose(SyntheticHandPoses.poseFor(expected), angle)
+                val last = runStableFrames(classifier, tilted, startMs = 1_000L, count = 7).last()
+                assertEquals("Tilt ${angle}deg failed for $expected", expected, last.stableGesture)
+            }
+        }
+    }
+
+    @Test
+    fun `brief 2-frame tracking dropout preserves pinch latch while 3 consecutive drops reset`() {
+        val classifier = GestureClassifier(GestureConfig(debounceFrames = 2))
+        val pinch = SyntheticHandPoses.poseFor(GestureType.PINCH)
+
+        val engaged = runStableFrames(classifier, pinch, startMs = 100L, count = 5).last()
+        assertTrue(engaged.isPinchLatched)
+
+        // Two dropped frames should NOT break the pinch latch on the next valid frame
+        classifier.processNoHand(300L, 12f, TrackingSource.CAMERA)
+        classifier.processNoHand(333L, 12f, TrackingSource.CAMERA)
+        val afterBriefDrop = classifier.processFrame(pinch, "Right", 366L, 12f, TrackingSource.CAMERA)
+        assertTrue("Pinch should remain latched after 2 dropped frames", afterBriefDrop.isPinchLatched)
+
+        // Three consecutive dropped frames MUST reset latch & stable gesture
+        classifier.processNoHand(400L, 12f, TrackingSource.CAMERA)
+        classifier.processNoHand(433L, 12f, TrackingSource.CAMERA)
+        val thirdDrop = classifier.processNoHand(466L, 12f, TrackingSource.CAMERA)
+        assertFalse(thirdDrop.isPinchLatched)
+        assertEquals(GestureType.NONE, thirdDrop.stableGesture)
+    }
+
+    @Test
+    fun `monotonic timestamp generator never duplicates or regresses`() {
+        val ref = java.util.concurrent.atomic.AtomicLong(0L)
+        val t1 = com.example.cv.HandTrackerEngine.nextMonotonicTimestamp(ref, 100L)
+        val t2 = com.example.cv.HandTrackerEngine.nextMonotonicTimestamp(ref, 100L)
+        val t3 = com.example.cv.HandTrackerEngine.nextMonotonicTimestamp(ref, 95L)
+        val t4 = com.example.cv.HandTrackerEngine.nextMonotonicTimestamp(ref, 150L)
+        assertTrue(t1 == 100L)
+        assertTrue(t2 > t1)
+        assertTrue(t3 > t2)
+        assertTrue(t4 == 150L)
+    }
+
+    @Test
+    fun `coordinate mapper aligns 4by3 camera buffer accurately on 9by16 portrait and 16by9 landscape`() {
+        // 480x640 (3:4 portrait) inside 1080x1920 (9:16 portrait): scale = 1920/640 = 3.0 -> scaledW=1440, offsetX=-180
+        val portraitFrame = FrameDimensions(width = 480, height = 640)
+        val topLeft = CoordinateMapper.toCanvasOffset(Vec3(0f, 0f), 1080f, 1920f, portraitFrame, applyMirror = false)
+        assertEquals(-180f, topLeft.x, 0.5f)
+        assertEquals(0f, topLeft.y, 0.5f)
+
+        // 640x480 (4:3 landscape) inside 1920x1080 (16:9 landscape): scale = 1920/640 = 3.0 -> scaledH=1440, offsetY=-180
+        val landscapeFrame = FrameDimensions(width = 640, height = 480)
+        val lTopLeft = CoordinateMapper.toCanvasOffset(Vec3(0f, 0f), 1920f, 1080f, landscapeFrame, applyMirror = false)
+        assertEquals(0f, lTopLeft.x, 0.5f)
+        assertEquals(-180f, lTopLeft.y, 0.5f)
+    }
 }

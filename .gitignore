@@ -1,0 +1,30 @@
+# Built application files
+*.apk
+*.aab
+*.ap_
+*.aab_
+*.dex
+
+# Build & Gradle caches
+.gradle/
+.kotlin/
+.build-outputs/
+build/
+app/build/
+
+# Local environment & secrets (never commit!)
+local.properties
+.env
+.env.*
+!.env.example
+
+# Signing keys (never commit private keystores!)
+*.jks
+*.keystore
+!debug.keystore.base64
+
+# IDE files
+.idea/
+*.iml
+.DS_Store
+Thumbs.db

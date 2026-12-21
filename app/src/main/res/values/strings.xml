@@ -26,4 +26,11 @@
     <string name="badge_live_cv">ON-DEVICE CV</string>
     <string name="badge_armed">ARMED</string>
     <string name="badge_standby">STANDBY</string>
+    <string name="cd_switch_source">Switch tracking source</string>
+    <string name="cd_toggle_torch">Toggle rear camera light</string>
+    <string name="cd_window_brightness">Window brightness</string>
+    <string name="cd_air_cursor">Air cursor</string>
+    <string name="camera_retry">Retry Camera</string>
+    <string name="camera_use_sim">Use Simulation Bench</string>
+    <string name="camera_framing_hint">Hold hand 30–70 cm from lens in good lighting</string>
 </resources>

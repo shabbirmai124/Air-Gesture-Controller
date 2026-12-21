@@ -35,6 +35,7 @@ class GestureClassifier(
     private var lastSmoothIndexTip: Vec3? = null
     private var lastTimestampMs: Long = 0L
     private var lastFps: Float = 0f
+    private var noHandStreak: Int = 0
 
     fun updateConfig(newConfig: GestureConfig) {
         config = newConfig
@@ -51,16 +52,21 @@ class GestureClassifier(
         lastSmoothIndexTip = null
         lastTimestampMs = 0L
         lastDetectedSwipe = GestureType.NONE
+        noHandStreak = 0
     }
 
     fun processNoHand(timestampMs: Long, inferenceLatencyMs: Float, source: TrackingSource): GestureFrameOutput {
         updateFps(timestampMs)
-        motionHistory.clear()
-        voteWindow.clear()
-        pinchLatched = false
-        stableGesture = GestureType.NONE
-        lastRawIndexTip = null
-        lastSmoothIndexTip = null
+        noHandStreak += 1
+        // Grace period for 1-2 dropped frames during fast real-world motion so pinch drags don't stutter
+        if (noHandStreak >= NO_HAND_RESET_FRAMES) {
+            motionHistory.clear()
+            voteWindow.clear()
+            pinchLatched = false
+            stableGesture = GestureType.NONE
+            lastRawIndexTip = null
+            lastSmoothIndexTip = null
+        }
         val cooldownRem = (config.cooldownMs - (timestampMs - lastCommitTimeMs)).coerceAtLeast(0L)
         return GestureFrameOutput(
             timestampMs = timestampMs,
@@ -94,6 +100,7 @@ class GestureClassifier(
         if (rawLandmarks.size != 21) {
             return processNoHand(timestampMs, inferenceLatencyMs, source)
         }
+        noHandStreak = 0
 
         val dtSec = if (lastTimestampMs > 0L) {
             ((timestampMs - lastTimestampMs).coerceIn(4L, 250L)) / 1000f
@@ -133,7 +140,7 @@ class GestureClassifier(
         val isSwipeEvent = swipeTelemetry.lastDetectedSwipe != GestureType.NONE &&
             (timestampMs - lastSwipeTimeMs) >= 650L &&
             swipeTelemetry.speedPalmPerSec >= config.swipeVelocityThreshold &&
-            swipeTelemetry.linearity >= 0.70f
+            swipeTelemetry.linearity >= 0.78f
 
         var committedEvent: GestureType? = null
         val cooldownRem: Long
@@ -144,6 +151,7 @@ class GestureClassifier(
             lastCommitTimeMs = timestampMs
             lastDetectedSwipe = swipeGesture
             committedEvent = swipeGesture
+            motionHistory.clear()
             cooldownRem = config.cooldownMs
             return GestureFrameOutput(
                 timestampMs = timestampMs,
@@ -235,6 +243,7 @@ class GestureClassifier(
 
         val nonThumbExtended = listOf(index, middle, ring, pinky).count { it.isExtended }
         val nonThumbCurled = listOf(index, middle, ring, pinky).count { !it.isExtended }
+        val isCompactFist = index.isCurled && middle.isCurled && ring.isCurled && pinky.isCurled
 
         // OK Sign: thumb & index pinched while middle, ring, pinky clearly extended
         if (isPinched && middle.isExtended && ring.isExtended && pinky.isExtended) {
@@ -242,8 +251,15 @@ class GestureClassifier(
             return GestureType.OK_SIGN to (0.78f + 0.20f * margin)
         }
 
-        // Standard Pinch: thumb & index tips pinched together with hysteresis latch
-        if (isPinched) {
+        // Thumb Up / Thumb Down: check before pinch so thumb resting near a curled index never steals it
+        if (thumb.isExtended && nonThumbCurled == 4 && abs(m.thumbVerticalDir) > 0.50f) {
+            val dirStrength = abs(m.thumbVerticalDir).coerceIn(0.50f, 1f)
+            val gesture = if (m.thumbVerticalDir < 0f) GestureType.THUMB_UP else GestureType.THUMB_DOWN
+            return gesture to (0.76f + 0.21f * dirStrength).coerceIn(0.76f, 0.98f)
+        }
+
+        // Standard Pinch: thumb & index tips pinched together while index is not tightly clenched in a fist
+        if (isPinched && !isCompactFist) {
             val margin = ((config.pinchReleaseThreshold - m.pinchRatio) / config.pinchReleaseThreshold).coerceIn(0.25f, 1f)
             return GestureType.PINCH to (0.80f + 0.19f * margin)
         }
@@ -252,13 +268,6 @@ class GestureClassifier(
         if (nonThumbExtended == 4 && !thumb.isCurled) {
             val avgStraight = (index.mcpPipAngleDeg + middle.mcpPipAngleDeg + ring.mcpPipAngleDeg + pinky.mcpPipAngleDeg) / 720f
             return GestureType.OPEN_PALM to (0.75f + 0.23f * avgStraight).coerceIn(0.75f, 0.99f)
-        }
-
-        // Thumb Up / Thumb Down: thumb extended strongly vertically & all other 4 curled
-        if (thumb.isExtended && nonThumbCurled == 4 && abs(m.thumbVerticalDir) > 0.55f) {
-            val dirStrength = abs(m.thumbVerticalDir).coerceIn(0.55f, 1f)
-            val gesture = if (m.thumbVerticalDir < 0f) GestureType.THUMB_UP else GestureType.THUMB_DOWN
-            return gesture to (0.76f + 0.21f * dirStrength).coerceIn(0.76f, 0.98f)
         }
 
         // Fist: all fingers curled
@@ -357,5 +366,9 @@ class GestureClassifier(
             lastFps = if (lastFps == 0f) instFps else lastFps * 0.85f + instFps * 0.15f
         }
         lastTimestampMs = timestampMs
+    }
+
+    companion object {
+        private const val NO_HAND_RESET_FRAMES = 3
     }
 }

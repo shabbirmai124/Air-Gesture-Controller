@@ -122,7 +122,7 @@ fun MapScreen(
                             color = TextPrimary
                         )
                         Text(
-                            text = "Assign gestures to system controls",
+                            text = "Assign gestures to music, dialer, torch, camera & more",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )

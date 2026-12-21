@@ -4,11 +4,15 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.util.Log
 import android.util.Size
+import android.view.Surface
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.MirrorMode
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -39,19 +43,23 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.CenterFocusStrong
+import androidx.compose.material.icons.rounded.FlashOff
+import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Videocam
-import androidx.compose.material.icons.automirrored.rounded.VolumeOff
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -67,6 +75,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -84,8 +93,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
+import com.example.cv.EmptyFrameTelemetry
 import com.example.cv.HandTrackerEngine
 import com.example.cv.RawHandDetection
 import com.example.engine.ControlMode
@@ -129,6 +141,8 @@ fun TrackScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
     var hasCameraPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
@@ -136,17 +150,39 @@ fun TrackScreen(
         )
     }
 
+    // Re-check camera permission when returning from Android Settings
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                    PackageManager.PERMISSION_GRANTED
+                hasCameraPermission = granted
+                if (granted) {
+                    viewModel.setCameraError(null)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasCameraPermission = granted
         if (!granted) {
-            viewModel.setCameraError("Camera access declined. Use the simulation bench to test all controls.")
+            viewModel.setCameraError("Camera access declined. Use the simulation bench or allow permission in Settings.")
         } else {
             viewModel.setCameraError(null)
             viewModel.setUseSimInTrack(false)
         }
     }
+
+    var retryCameraKey by remember { mutableIntStateOf(0) }
+    var isCameraReady by remember { mutableStateOf(false) }
+    var hasTorchUnit by remember { mutableStateOf(false) }
+    var torchEnabled by remember { mutableStateOf(false) }
+    var boundCamera by remember { mutableStateOf<Camera?>(null) }
 
     val activeFrame: GestureFrameOutput? = if (uiState.useSimInTrack) {
         uiState.latestSimFrame
@@ -163,12 +199,34 @@ fun TrackScreen(
         }
     }
 
+    // Turn off torch cleanly when switching to front camera or SIM
+    LaunchedEffect(uiState.config.useFrontCamera, uiState.useSimInTrack) {
+        if (uiState.config.useFrontCamera || uiState.useSimInTrack) {
+            torchEnabled = false
+            runCatching { boundCamera?.cameraControl?.enableTorch(false) }
+        }
+    }
+
+    // Allow TOGGLE_FLASHLIGHT gesture action to control CameraX torch when rear camera is bound
+    DisposableEffect(boundCamera, hasTorchUnit, uiState.useSimInTrack) {
+        val cam = boundCamera
+        if (!uiState.useSimInTrack && hasTorchUnit && cam != null) {
+            viewModel.registerTorchHandler { enable ->
+                torchEnabled = enable
+                runCatching { cam.cameraControl.enableTorch(enable) }.isSuccess
+            }
+        } else {
+            viewModel.registerTorchHandler(null)
+        }
+        onDispose { viewModel.registerTorchHandler(null) }
+    }
+
     val latestOffsetX by rememberUpdatedState(uiState.simControls.palmOffsetX)
     val latestOffsetY by rememberUpdatedState(uiState.simControls.palmOffsetY)
 
     val viewportContent: @Composable (Modifier) -> Unit = { vpModifier ->
         Column(modifier = vpModifier.background(ObsidianBg)) {
-            // Minimal pro-monitor top status bar (never floats chaotically over faces/hands)
+            // Minimal pro-monitor top status bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -181,10 +239,21 @@ fun TrackScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    StatusPill(
-                        text = if (uiState.useSimInTrack) "SIM" else "CV · ${uiState.activeDelegate}",
-                        color = if (uiState.useSimInTrack) StatusWarn else StatusOk
-                    )
+                    val statusLabel = when {
+                        uiState.useSimInTrack -> "SIM"
+                        !hasCameraPermission -> "NO PERM"
+                        uiState.cameraError != null -> "ERROR"
+                        !isCameraReady -> "INIT"
+                        else -> "CV · ${uiState.activeDelegate}"
+                    }
+                    val statusColor = when {
+                        uiState.useSimInTrack -> StatusWarn
+                        !hasCameraPermission || !isCameraReady -> StatusWarn
+                        uiState.cameraError != null -> StatusAlert
+                        else -> StatusOk
+                    }
+                    StatusPill(text = statusLabel, color = statusColor)
+
                     // Armed tally-light button
                     Surface(
                         onClick = { viewModel.updateConfig { it.copy(isArmed = !it.isArmed) } },
@@ -235,7 +304,7 @@ fun TrackScreen(
                         ) {
                             Icon(
                                 imageVector = if (uiState.useSimInTrack) Icons.Rounded.Videocam else Icons.Rounded.Science,
-                                contentDescription = "Switch tracking source",
+                                contentDescription = stringResource(R.string.cd_switch_source),
                                 tint = TextPrimary,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -246,9 +315,29 @@ fun TrackScreen(
                             )
                         }
                     }
+                    if (!uiState.useSimInTrack && hasCameraPermission && !uiState.config.useFrontCamera && hasTorchUnit) {
+                        IconButton(
+                            onClick = {
+                                val next = !torchEnabled
+                                torchEnabled = next
+                                runCatching { boundCamera?.cameraControl?.enableTorch(next) }
+                            },
+                            modifier = Modifier.testTag("torch_toggle_button")
+                        ) {
+                            Icon(
+                                imageVector = if (torchEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
+                                contentDescription = stringResource(R.string.cd_toggle_torch),
+                                tint = if (torchEnabled) StatusWarn else TextSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
                     if (!uiState.useSimInTrack && hasCameraPermission) {
                         IconButton(
-                            onClick = { viewModel.updateConfig { it.copy(useFrontCamera = !it.useFrontCamera) } },
+                            onClick = {
+                                viewModel.resetCameraTracker()
+                                viewModel.updateConfig { it.copy(useFrontCamera = !it.useFrontCamera) }
+                            },
                             modifier = Modifier.testTag("switch_camera_button")
                         ) {
                             Icon(
@@ -312,11 +401,20 @@ fun TrackScreen(
                     hasCameraPermission -> {
                         CameraHandPreview(
                             useFrontCamera = uiState.config.useFrontCamera,
+                            mirrorPreview = uiState.config.mirrorPreview,
                             detectionConfidence = uiState.config.detectionConfidence,
                             trackingConfidence = uiState.config.trackingConfidence,
+                            retryKey = retryCameraKey,
                             onDetection = viewModel::onCameraDetection,
+                            onNoHand = viewModel::onCameraNoHand,
                             onDelegateReady = viewModel::setActiveDelegate,
+                            onCameraReadyChanged = { ready, cam, hasFlash ->
+                                isCameraReady = ready
+                                boundCamera = cam
+                                hasTorchUnit = hasFlash
+                            },
                             onError = viewModel::setCameraError,
+                            onResetTracker = viewModel::resetCameraTracker,
                             modifier = Modifier.fillMaxSize()
                         )
                         HandSkeletonCanvas(
@@ -329,6 +427,67 @@ fun TrackScreen(
                             showRawGhost = false,
                             modifier = Modifier.fillMaxSize()
                         )
+
+                        // Startup indicator while camera & CV model initialize off main thread
+                        if (!isCameraReady && uiState.cameraError == null) {
+                            Surface(
+                                color = Color(0xD90D0D0F),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, HairlineBorder),
+                                modifier = Modifier.align(Alignment.Center)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = SignalAccent,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Starting camera & CV model...",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = TextPrimary
+                                    )
+                                }
+                            }
+                        }
+
+                        // Visible runtime camera / MediaPipe error card with working Retry + SIM fallback
+                        if (uiState.cameraError != null) {
+                            CameraRuntimeErrorOverlay(
+                                errorMessage = uiState.cameraError,
+                                onRetry = {
+                                    viewModel.setCameraError(null)
+                                    viewModel.resetCameraTracker()
+                                    retryCameraKey += 1
+                                },
+                                onSwitchToSim = { viewModel.setUseSimInTrack(true) },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+
+                        // Non-intrusive framing guide hint when camera is live with no hand detected
+                        if (isCameraReady && uiState.cameraError == null && uiState.latestCameraFrame?.metrics == null) {
+                            Surface(
+                                color = Color(0xCC0D0D0F),
+                                shape = RoundedCornerShape(4.dp),
+                                border = BorderStroke(1.dp, HairlineBorder),
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 12.dp, start = 16.dp, end = 16.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.camera_framing_hint),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
                     }
 
                     else -> {
@@ -400,7 +559,7 @@ fun TrackScreen(
                 }
             }
 
-            // Hairline-divided hardware telemetry bar (zero floating translucent bubble clutter!)
+            // Hairline-divided hardware telemetry bar
             if (uiState.config.showTelemetryHud) {
                 HorizontalDivider(thickness = 1.dp, color = HairlineBorder)
                 Row(
@@ -410,8 +569,8 @@ fun TrackScreen(
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    TelemetryReadout("FPS", activeFrame?.let { "${it.fps.toInt()}" } ?: "--", modifier = Modifier.weight(1f))
-                    TelemetryReadout("LATENCY", activeFrame?.let { "${"%.1f".format(it.inferenceLatencyMs)}ms" } ?: "--", modifier = Modifier.weight(1.2f))
+                    TelemetryReadout("FPS", activeFrame?.let { if (it.fps > 0f) "${it.fps.toInt()}" else "--" } ?: "--", modifier = Modifier.weight(1f))
+                    TelemetryReadout("LATENCY", activeFrame?.let { if (it.inferenceLatencyMs > 0f) "${"%.1f".format(it.inferenceLatencyMs)}ms" else "--" } ?: "--", modifier = Modifier.weight(1.2f))
                     TelemetryReadout("HAND", activeFrame?.handedness?.uppercase()?.take(1) ?: "-", modifier = Modifier.weight(0.8f))
                     TelemetryReadout(
                         "CONF",
@@ -661,7 +820,7 @@ private fun TrackControlDeck(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.BrightnessHigh,
-                        contentDescription = "Window brightness",
+                        contentDescription = stringResource(R.string.cd_window_brightness),
                         tint = TextPrimary,
                         modifier = Modifier.size(20.dp)
                     )
@@ -701,7 +860,7 @@ private fun TrackControlDeck(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Icon(Icons.Rounded.CenterFocusStrong, contentDescription = "Air cursor", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.CenterFocusStrong, contentDescription = stringResource(R.string.cd_air_cursor), tint = TextSecondary, modifier = Modifier.size(18.dp))
                         Column {
                             Text(
                                 text = "X ${"%.2f".format(snap.cursorX)}  Y ${"%.2f".format(snap.cursorY)}",
@@ -727,6 +886,80 @@ private fun TrackControlDeck(
                         Text("CLICK", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = TextPrimary)
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CameraRuntimeErrorOverlay(
+    errorMessage: String,
+    onRetry: () -> Unit,
+    onSwitchToSim: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .background(Color(0xE60D0D0F))
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 320.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(SlateSurface)
+                .border(1.dp, HairlineBorder, RoundedCornerShape(8.dp))
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(StatusAlert)
+                )
+                Text(
+                    text = "CAMERA TRACKER ERROR",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = StatusAlert
+                )
+            }
+            Text(
+                text = errorMessage,
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+            Button(
+                onClick = onRetry,
+                shape = RoundedCornerShape(6.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = SignalAccent,
+                    contentColor = Color.White
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("retry_camera_button")
+            ) {
+                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(stringResource(R.string.camera_retry), fontWeight = FontWeight.Medium)
+            }
+            OutlinedButton(
+                onClick = onSwitchToSim,
+                shape = RoundedCornerShape(6.dp),
+                border = BorderStroke(1.dp, HairlineBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("error_switch_sim_button")
+            ) {
+                Text(stringResource(R.string.camera_use_sim), color = TextPrimary)
             }
         }
     }
@@ -772,7 +1005,7 @@ private fun CameraPermissionEmptyState(
                 color = TextPrimary
             )
             Text(
-                text = errorMessage ?: "Allow camera access for on-device 21-point tracking. Video frames stay local.",
+                text = errorMessage ?: stringResource(R.string.permission_body),
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary
             )
@@ -800,7 +1033,7 @@ private fun CameraPermissionEmptyState(
                     .height(48.dp)
                     .testTag("use_sim_in_track_button")
             ) {
-                Text("Use Simulation Bench", color = TextPrimary)
+                Text(stringResource(R.string.camera_use_sim), color = TextPrimary)
             }
             OutlinedButton(
                 onClick = onOpenLab,
@@ -820,61 +1053,121 @@ private fun CameraPermissionEmptyState(
 @Composable
 private fun CameraHandPreview(
     useFrontCamera: Boolean,
+    mirrorPreview: Boolean,
     detectionConfidence: Float,
     trackingConfidence: Float,
-    onDetection: (RawHandDetection?) -> Unit,
+    retryKey: Int,
+    onDetection: (RawHandDetection) -> Unit,
+    onNoHand: (EmptyFrameTelemetry) -> Unit,
     onDelegateReady: (String) -> Unit,
+    onCameraReadyChanged: (ready: Boolean, camera: Camera?, hasFlash: Boolean) -> Unit,
     onError: (String?) -> Unit,
+    onResetTracker: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
+
+    val latestOnDetection by rememberUpdatedState(onDetection)
+    val latestOnNoHand by rememberUpdatedState(onNoHand)
+    val latestOnDelegateReady by rememberUpdatedState(onDelegateReady)
+    val latestOnCameraReadyChanged by rememberUpdatedState(onCameraReadyChanged)
+    val latestOnError by rememberUpdatedState(onError)
+    val latestMirrorPreview by rememberUpdatedState(mirrorPreview)
+    val latestDetConf by rememberUpdatedState(detectionConfidence)
+    val latestTrackConf by rememberUpdatedState(trackingConfidence)
+
     val previewView = remember {
         PreviewView(context).apply {
             scaleType = PreviewView.ScaleType.FILL_CENTER
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         }
     }
-    val executor = remember { Executors.newSingleThreadExecutor() }
+
+    val analyzerExecutor = remember { Executors.newSingleThreadExecutor() }
 
     val trackerEngine = remember {
         HandTrackerEngine(
             context = context,
-            onResult = onDetection,
-            onError = onError
+            onResult = { latestOnDetection(it) },
+            onNoHand = { latestOnNoHand(it) },
+            onError = { msg -> mainExecutor.execute { latestOnError(msg) } }
         )
     }
 
-    LaunchedEffect(detectionConfidence, trackingConfidence) {
-        trackerEngine.updateConfidenceIfNeeded(detectionConfidence, trackingConfidence)
+    // Properly shut down analyzer executor when composable leaves composition
+    DisposableEffect(Unit) {
+        onDispose {
+            trackerEngine.close()
+            analyzerExecutor.shutdown()
+        }
     }
 
-    DisposableEffect(lifecycleOwner, useFrontCamera) {
-        val initOk = trackerEngine.initialize(detectionConfidence, trackingConfidence)
-        if (initOk) {
-            onDelegateReady(trackerEngine.delegateLabel())
-            onError(null)
+    // Update MediaPipe confidence thresholds off the UI thread whenever sliders change
+    LaunchedEffect(detectionConfidence, trackingConfidence) {
+        if (!analyzerExecutor.isShutdown) {
+            analyzerExecutor.execute {
+                trackerEngine.updateConfidenceIfNeeded(detectionConfidence, trackingConfidence)
+            }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, useFrontCamera, mirrorPreview, retryKey) {
+        var disposed = false
+        onResetTracker()
+        latestOnCameraReadyChanged(false, null, false)
+
+        // Initialize MediaPipe off the main thread so camera UI stays responsive
+        if (!analyzerExecutor.isShutdown) {
+            analyzerExecutor.execute {
+                val initOk = trackerEngine.initialize(latestDetConf, latestTrackConf)
+                if (!disposed) {
+                    mainExecutor.execute {
+                        if (!disposed && initOk) {
+                            latestOnDelegateReady(trackerEngine.delegateLabel())
+                            latestOnError(null)
+                        }
+                    }
+                }
+            }
         }
 
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
         val listener = Runnable {
+            if (disposed) return@Runnable
             try {
                 val cameraProvider = cameraProviderFuture.get()
                 val selector = if (useFrontCamera) {
-                    if (cameraProvider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)) {
-                        CameraSelector.DEFAULT_FRONT_CAMERA
-                    } else CameraSelector.DEFAULT_BACK_CAMERA
+                    when {
+                        cameraProvider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) -> CameraSelector.DEFAULT_FRONT_CAMERA
+                        cameraProvider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) -> CameraSelector.DEFAULT_BACK_CAMERA
+                        else -> null
+                    }
                 } else {
-                    if (cameraProvider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) {
-                        CameraSelector.DEFAULT_BACK_CAMERA
-                    } else CameraSelector.DEFAULT_FRONT_CAMERA
+                    when {
+                        cameraProvider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) -> CameraSelector.DEFAULT_BACK_CAMERA
+                        cameraProvider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) -> CameraSelector.DEFAULT_FRONT_CAMERA
+                        else -> null
+                    }
                 }
 
-                val preview = Preview.Builder().build().also {
-                    it.surfaceProvider = previewView.surfaceProvider
+                if (selector == null) {
+                    latestOnCameraReadyChanged(false, null, false)
+                    latestOnError("No camera hardware detected on this device. Switch to SIM to explore gestures.")
+                    return@Runnable
                 }
 
-                val resSelector = ResolutionSelector.Builder()
+                val activeIsFront = selector == CameraSelector.DEFAULT_FRONT_CAMERA
+                val targetRotation = previewView.display?.rotation ?: Surface.ROTATION_0
+
+                // Shared 4:3 aspect strategy on BOTH Preview and ImageAnalysis ensures pixel-exact FILL_CENTER alignment
+                val sharedAspectSelector = ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                    .build()
+
+                val analysisResSelector = ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
                     .setResolutionStrategy(
                         ResolutionStrategy(
                             Size(640, 480),
@@ -883,28 +1176,56 @@ private fun CameraHandPreview(
                     )
                     .build()
 
+                val previewMirrorMode = if (mirrorPreview) {
+                    MirrorMode.MIRROR_MODE_ON_FRONT_ONLY
+                } else {
+                    MirrorMode.MIRROR_MODE_OFF
+                }
+
+                val preview = Preview.Builder()
+                    .setResolutionSelector(sharedAspectSelector)
+                    .setTargetRotation(targetRotation)
+                    .setMirrorMode(previewMirrorMode)
+                    .build()
+                    .also {
+                        it.surfaceProvider = previewView.surfaceProvider
+                    }
+
                 val analysis = ImageAnalysis.Builder()
-                    .setResolutionSelector(resSelector)
+                    .setResolutionSelector(analysisResSelector)
+                    .setTargetRotation(targetRotation)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                     .build()
                     .also { imageAnalysis ->
-                        imageAnalysis.setAnalyzer(executor) { proxy ->
-                            trackerEngine.detectLiveFrame(proxy, isFrontCamera = useFrontCamera)
+                        imageAnalysis.setAnalyzer(analyzerExecutor) { proxy ->
+                            trackerEngine.detectLiveFrame(
+                                imageProxy = proxy,
+                                isFrontCamera = activeIsFront,
+                                mirrorHorizontal = latestMirrorPreview
+                            )
                         }
                     }
 
                 cameraProvider.unbindAll()
-                cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
+                val camera = cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
+                val hasFlash = !activeIsFront && camera.cameraInfo.hasFlashUnit()
+                latestOnCameraReadyChanged(true, camera, hasFlash)
+                latestOnError(null)
             } catch (t: Throwable) {
                 Log.e("CameraHandPreview", "CameraX bind error: ${t.message}", t)
-                onError("Camera unavailable on this device. Switch to SIM or open Lab.")
+                latestOnCameraReadyChanged(false, null, false)
+                latestOnError("Camera unavailable (${t.javaClass.simpleName}). Retry or switch to SIM.")
             }
         }
-        cameraProviderFuture.addListener(listener, ContextCompat.getMainExecutor(context))
+        cameraProviderFuture.addListener(listener, mainExecutor)
 
         onDispose {
-            runCatching { cameraProviderFuture.get().unbindAll() }
+            disposed = true
+            if (cameraProviderFuture.isDone) {
+                runCatching { cameraProviderFuture.get().unbindAll() }
+            }
+            latestOnCameraReadyChanged(false, null, false)
             trackerEngine.close()
         }
     }

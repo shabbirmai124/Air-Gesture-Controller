@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "AirGesture"
+rootProject.name = "Air Gesture"
 include(":app")

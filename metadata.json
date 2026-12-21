@@ -1,6 +1,6 @@
 {
-  "name": "AirGesture",
-  "description": "Privacy-first on-device hand gesture controller for Music, Slides, and an Air Game using CameraX and MediaPipe Hand Landmarker.",
+  "name": "Air Gesture",
+  "description": "Real-time on-device 21-point hand tracking and air gesture controller with One-Euro adaptive filtering, interactive simulation lab, custom action mapping, and live device media, volume, brightness, and cursor control.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

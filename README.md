@@ -12,7 +12,8 @@ Built with **Kotlin**, **Jetpack Compose (Material 3)**, **CameraX**, and **Medi
 ![UI](https://img.shields.io/badge/UI-Jetpack%20Compose%20M3-141417?style=flat-square&labelColor=0D0D0F)
 ![CV](https://img.shields.io/badge/MediaPipe-0.10.32%20(Local)-141417?style=flat-square&labelColor=0D0D0F)
 ![Network](https://img.shields.io/badge/Network-100%25%20Offline-2FA86E?style=flat-square&labelColor=0D0D0F)
-![Tests](https://img.shields.io/badge/Tests-33%20%2F%2033%20Passing-2FA86E?style=flat-square&labelColor=0D0D0F)
+![Tests](https://img.shields.io/badge/Tests-42%20%2F%2042%20Passing-2FA86E?style=flat-square&labelColor=0D0D0F)
+![Refresh](https://img.shields.io/badge/FPS-Adaptive%20up%20to%20120Hz-F04E23?style=flat-square&labelColor=0D0D0F)
 
 </div>
 
@@ -25,9 +26,9 @@ Built with **Kotlin**, **Jetpack Compose (Material 3)**, **CameraX**, and **Medi
 1. [Overview](#1-overview)
 2. [Visual Walkthrough (All 10 App Screens & Diagrams)](#2-visual-walkthrough)
 3. [Engineering Architecture & Signal Pipeline](#3-engineering-architecture--signal-pipeline)
-4. [14-Gesture Recognition Matrix](#4-14-gesture-recognition-matrix)
-5. [19 System & Hands-Free Phone Actions](#5-19-system--hands-free-phone-actions)
-6. [Camera Pipeline Fixes & Alignment Design](#6-camera-pipeline-fixes--alignment-design)
+4. [22-Gesture Recognition Matrix](#4-22-gesture-recognition-matrix)
+5. [34 Daily System Actions & 5 Preset Packs](#5-34-daily-system-actions--5-preset-packs)
+6. [Camera Pipeline Fixes, 120 FPS & Alignment Design](#6-camera-pipeline-fixes-120-fps--alignment-design)
 7. [Security, Privacy & Play Policy Hardening](#7-security-privacy--play-policy-hardening)
 8. [Project Structure](#8-project-structure)
 9. [Build, Install & Automated Testing](#9-build-install--automated-testing)
@@ -40,11 +41,12 @@ Built with **Kotlin**, **Jetpack Compose (Material 3)**, **CameraX**, and **Medi
 **Air Gesture** turns your Android device's front or rear camera into a responsive, completely private touchless controller. Every camera frame is analyzed **strictly in memory on your device** using a locally bundled 7.5 MB `hand_landmarker.task` model — no cloud servers, no accounts, no analytics, and zero network permissions.
 
 ### Highlights
-- **Pixel-Aligned Live Camera Tracking** — CameraX `Preview` and `ImageAnalysis` share a matched `4:3` `AspectRatioStrategy` and synced `MirrorMode` so the 21-point skeleton stays locked to your hand across portrait and landscape viewports.
-- **Physics-Grade Signal Filtering** — A 63-channel **One-Euro adaptive low-pass filter** removes webcam jitter while keeping fast hand sweeps crisp and low-latency.
-- **Fist-vs-Pinch Safety & 4-State Machine** — Aspect-ratio-corrected, scale- and rotation-invariant geometry checks prevent false triggers, backed by a lower-center **Spatial Active Zone** gate, explicit `IDLE → ARMED → ACTIVE → COOLDOWN` progression, an **850 ms opposite-direction retraction lockout**, dual-threshold pinch hysteresis, 2-frame dropout grace / 3-frame filter reset, and a **15 s idle auto-sleep** timer.
-- **Studio Instrumentation & Mini Mode** — Includes a docked vertical **Pinch Meter Gauge**, radial hold progress ring around `Middle_MCP (9)`, 4-node state stepper, **2.5% deadband / 18 Hz rate-limited** pinch-drag control, emergency pause disarm, and Android **Picture-in-Picture (Mini Mode)**.
-- **19 Real Phone Commands** — Control music playback, volume, mute, brightness, air cursor, scroll, lock state, launch Music / Camera / Voice Assistant, toggle the rear flashlight, go Home, or pre-fill the Phone Dialer safely (`ACTION_DIAL`, never auto-calls).
+- **Device-Adaptive High-FPS Tracking (up to 120 Hz)** — Negotiates the highest real Camera2 hardware FPS range (`CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES` up to `120 FPS`) and matches Simulation Lab refresh rate to your display (`8 ms` on 120 Hz, `11 ms` on 90 Hz, `16 ms` on 60 Hz, `33 ms` fallback) with a compact `288px` RGBA analysis pipeline and GPU-first / CPU-fallback MediaPipe inference.
+- **22 Mappable Gestures (16 Static + 4 Swipes + 2 Dynamic Scale/Span Commands)** — Robotics-grade pose separation including **Vulcan Split** (inter-finger abduction spread), **Call Me / Shaka**, **L-Sign**, **I Love You (ILY)**, **Four Fingers**, **Pinky Up**, and dynamic **Expand / Extend** & **Contract / Shrink** commands triggered by whole-hand spread, palm depth zoom, or thumb–index caliper span.
+- **Global Index-Finger Pointer (Click Any Button)** — Optional full-screen non-intercepting crosshair overlay (`AirPointerOverlay`) mapped from index fingertip (`landmarks[8]`) with configurable sensitivity (`1.0×–2.2×`). Dispatches genuine `MotionEvent` taps on **pinch-click** or **750 ms hover-dwell** so you can point at and click any button, chip, slider, or bottom tab across the entire app hands-free.
+- **Thumb–Index Span, Hand Up/Down & One-Tap `AUTO` Automation** — Modulate **Volume** and **Brightness** continuously via thumb–index expand/contract, open-palm up/down movement, pinch-drag, or 2-hand pinch-spread — with a `2.5%` deadband and `18 Hz` rate cap. Tap **`AUTO`** in the Track command strip to arm full hands-free control (Global Index Pointer + Dwell-to-Click + Hand Up/Down Volume + awake session) in a single click.
+- **Anatomical Human Hand Guide (`Lab`)** — Dedicated interactive anatomical hand skeleton guide inside the **Lab** tab with per-gesture finger guidance tips and live filter diagnostics.
+- **34 Real Offline Actions & 5 Preset Packs** — Control media (`Play/Pause`, `Next`, `Prev`, `FF+10s`, `RW-10s`, `Stop`), audio (`Vol+`, `Vol-`, `75%`, `Mute`, `Sound Settings`), display (`Brt+`, `Brt-`, `100%`, `Dim 15%`, `Display Settings`), apps (`Music`, `Dialer`, `Camera`, `Video`, `Voice Assistant`, `Calculator`, `Calendar`, `Alarms`, `Contacts`, `Messages`), tools (`Air Click`, `Scroll ↑/↓`, `Flashlight`, `Settings`, `Home`), and safety (`Arm/Standby`). Switch instantly between **Default**, **Music DJ**, **Night / Bed**, **Desk Pro**, and **Quick Apps**.
 - **Zero-Network Android Hardening** — Transitive `INTERNET` and `ACCESS_NETWORK_STATE` permissions are explicitly stripped at manifest merge time (`tools:node="remove"`), backups are disabled, cleartext traffic is blocked, and an optional `FLAG_SECURE` switch blocks screenshots and screen recordings.
 
 ---
@@ -73,8 +75,8 @@ Introduces **Air Gesture's** industrial optical-instrument aesthetic: solid matt
   </tr>
 </table>
 
-- **Image 2 — Track Screen (Live CV Monitor):** The top status bar reports live engine health (`CV · CPU` in sage, `INIT` or `ERROR` when starting/faulted, or `SIM` in bench mode), an **ARMED / STANDBY** safety tally switch, a one-tap **SIM** toggle, rear **Torch** button (when available), and **Camera Lens Switch**. Inside the viewfinder, the 21-point hand skeleton renders with corner ROI L-brackets and a dashed pinch caliper. Directly below sits a hairline-divided telemetry row showing real **FPS**, per-frame **Latency (ms)**, **Handedness**, **Confidence (%)**, and **Estimated Distance (cm)**, followed by the `MEDIA | VOLUME | BRIGHT | CURSOR` control deck.
-- **Image 3 — Active Pinch Drag (Continuous Control):** When the thumb tip (landmark `4`) and index tip (landmark `8`) close below the **Pinch Engage** threshold (default `0.30`), the caliper locks solid **Signal Vermilion** and displays the live palm-normalized ratio (`0.18`). Moving the pinched hand vertically smoothly modulates **Volume** or **Brightness** in real time without emitting spurious Air Click events. A top toast confirms the active mode while the debounce progress bar glows sage.
+- **Image 2 — Track Screen (Live CV Monitor):** The top status bar reports live engine health (`CV · GPU · 120Hz` or the device's real negotiated hardware cap, `INIT` / `ERROR`, or `SIM`), an **ARMED / STANDBY** safety tally switch, one-tap **SIM**, **Active Zone**, **PiP Mini Mode**, rear **Torch**, and **Camera Lens Switch**. Inside the viewfinder, the 21-point hand skeleton (with 2-hand support) renders with corner ROI L-brackets, pinch caliper, and 6 hover-dwell/pinch **Air Pointer targets** (`PREV`, `PLAY`, `NEXT`, `MUTE`, `VOL+`, `BRT+`) in `POINTER` mode. Directly below sit the live `Detected Gesture → Mapped Action` badge, 4-node state stepper, `SOUND | VOLUME | BRIGHT | POINTER` mode deck (with quick `IDX PTR`, `DWELL`, `UP/DN`, `EXPD/CNTR→MEDIA`, and `EXPD/CNTR→BRT` controls), and the dynamic `AUTO` + live Action Map command strip.
+- **Image 3 — Active Modulation & Live Gauge:** When pinching, expanding/contracting the **thumb–index span**, moving an **open palm up/down** in `VOLUME` mode, or spreading both hands, a live left-edge vertical studio gauge (`VOL %`, `BRT %`, `SPAN V`, or `SPAN B`) tracks output in real time with `2.5%` deadband and `18 Hz` throttling.
 
 ---
 
@@ -93,7 +95,7 @@ Introduces **Air Gesture's** industrial optical-instrument aesthetic: solid matt
   </tr>
 </table>
 
-- **Image 4 — Interactive Simulation Bench:** Runs the exact same `HandGeometry` → `OneEuroFilter` → `GestureClassifier` pipeline used by the live camera — no mock shortcuts. You can drag the 21-point skeleton across the optical grid to simulate motion and swipes, toggle the **amber raw-vs-smoothed ghost overlay** to visualize jitter attenuation, switch instantaneously across all 10 static poses (`PALM`, `PINCH`, `OK`, `FIST`, `POINT`, `PEACE`, `THREE`, `THM+`, `THM-`, `ROCK`), or fire directional swipe tests (`LEFT`, `RIGHT`, `UP`, `DOWN`).
+- **Image 4 — Interactive Simulation Bench & Anatomical Guide:** Runs the exact same `HandGeometry` → `OneEuroFilter` → `GestureClassifier` pipeline used by the live camera — synced to your display refresh rate (up to 120 Hz). You can drag the 21-point skeleton across the optical grid to simulate motion and swipes, toggle the **amber raw-vs-smoothed ghost overlay**, switch across all **16 static poses** (`PALM`, `PINCH`, `OK`, `FIST`, `POINT`, `L-SIGN`, `PEACE`, `THREE`, `FOUR`, `SPLIT`, `THM+`, `THM-`, `PINKY`, `SHAKA`, `ROCK`, `ILY`), fire directional swipe tests, and follow the Lab-exclusive **Anatomical Human Hand Skeleton Guide** with per-pose coaching tips.
 - **Image 5 — Real-Time Physics Telemetry:** Breaks down the classifier's live decision math into three instrumentation panels:
   1. **Pinch Hysteresis Bar** — Displays the live normalized thumb–index gap between the **Engage (`0.30`)** and **Release (`0.44`)** thresholds; the shaded deadband eliminates rapid latch chatter.
   2. **5-Finger Joint Telemetry** — Reports interior joint angles (`THM`, `IDX`, `MID`, `RNG`, `PNK`) in degrees with live `EXT` (extended), `HLF` (half), or `CRL` (curled) states.
@@ -116,8 +118,8 @@ Introduces **Air Gesture's** industrial optical-instrument aesthetic: solid matt
   </tr>
 </table>
 
-- **Image 6 — Action Map Studio (`Map`):** A unified `1dp` hairline table pairing each of the 14 recognized gestures (with a rendered mini skeleton thumbnail) to any of the 19 real Android actions via an action picker sheet. Each row includes a one-tap **Test Fire** play button so you can verify haptics and actions immediately. Top toolbar icons handle **JSON Profile Export**, **Profile Import** (with strict bounds checking), and **Reset to Defaults**.
-- **Image 7 — Calibration & Camera Tuning (`Tune`):** Provides full live control over the **One-Euro Filter** (`Min Cutoff Frequency`, `Speed Slope / Beta`), **Hysteresis & Timing** (`Pinch Engage`, `Pinch Release`, `Debounce Window`, `Action Cooldown`, `Swipe Velocity`), **MediaPipe Confidence** (`20%–90%` for reliable dim-light detection), overlay toggles, **Front Camera Default**, and **Mirror Front Preview & Skeleton**. The **Auto-Calibration Wizard** (`Calibrate` button) samples your open hand, closed pinch, and resting noise floor over 3 quick steps and applies optimal personalized thresholds automatically.
+- **Image 6 — Action Map Studio (`Map`):** A unified `1dp` hairline studio pairing all **22 recognized gestures** with any of **34 real offline Android actions** via a searchable, category-filtered bottom-sheet picker (`MEDIA`, `AUDIO`, `DISPLAY`, `APPS`, `TOOLS`, `SAFETY`). Includes **5 one-tap preset packs** (`Default`, `Music DJ`, `Night / Bed`, `Desk Pro`, `Quick Apps`), per-row **Test Fire** buttons, JSON **Export / Import**, and **Reset to Defaults**.
+- **Image 7 — Calibration & Camera Tuning (`Tune`):** Provides live control over the **One-Euro Filter**, **Hysteresis & Timing**, **MediaPipe Confidence** (`20%–90%`), **Index Finger Pointer (Click Any Button)**, **Pointer Dwell-to-Click (750 ms Hold)**, **Pointer Sensitivity (`1.0×–2.2×`)**, **Hand Up/Down Volume Control**, overlay toggles, **Front Camera Default**, **Mirror Front Preview & Skeleton**, and the 3-step **Auto-Calibration Wizard**.
 
 ---
 
@@ -158,66 +160,67 @@ Reference chart covering every supported static pose and directional motion swip
 | Stage | File | Key Engineering Guarantee |
 | :--- | :--- | :--- |
 | Coordinate Mapping | `cv/CoordinateMapper.kt` | Exact `FILL_CENTER` projection matching `4:3` buffers inside `9:16` portrait and `16:9` landscape screens |
-| Camera & MediaPipe | `cv/HandTrackerEngine.kt` | Monotonic timestamps, per-frame `ConcurrentHashMap` latency, lock-safe disposal, backpressure cap (`1` in-flight), bitmap recycling safety |
+| Camera & MediaPipe | `cv/HandTrackerEngine.kt` | `288px` RGBA input cap, `140ms` stale timeout, GPU-first / CPU-fallback delegates, reusable src bitmap, monotonic timestamps, `1` in-flight backpressure cap |
 | Adaptive Smoothing | `engine/OneEuroFilter.kt` | Independent 1D filters across 63 channels with live-tunable `minCutoff` and `beta` |
-| Geometry Math | `engine/HandGeometry.kt` | Aspect-ratio correction (`x * w / h`), scale invariance (`wrist → middleMcp`), `z` depth dampening (`0.45f`), real-world relaxed angle thresholds (`>= 136°` extended, `<= 118°` curled) |
-| State Machine | `engine/GestureClassifier.kt` | Spatial Active Zone gate, `IDLE → ARMED → ACTIVE → COOLDOWN`, 850 ms opposite-swipe retraction lockout, Fist-vs-Pinch guard, dual-threshold hysteresis, 2-frame grace / 3-frame `dropoutReset` |
-| Action Execution | `control/SystemActionExecutor.kt` | Guaranteed ±1 hardware volume step, CameraX torch delegation, sanitized `ACTION_DIAL`, exception-safe Intent launches |
-| State & Persistence | `ui/GestureViewModel.kt`, `data/GesturePreferencesRepository.kt` | Main-thread serialized mutations, 2.5% deadband & 18 Hz pinch-drag rate limit, 15 s idle auto-sleep, `emergencyPause()`, DataStore JSON persistence with 16 KB import guard |
-| Studio HUD | `ui/components/HudWidgets.kt`, `HandSkeletonCanvas.kt` | Vertical Pinch Meter Gauge, 4-node State Machine Stepper, dashed Active Zone frame, radial hold ring (`Middle_MCP 9`), PiP Mini Mode |
+| Geometry Math | `engine/HandGeometry.kt` | Aspect-ratio correction (`x * w / h`), scale invariance (`wrist → middleMcp`), palm-normalized inter-finger spreads (`indexMiddle`, `middleRing`, `ringPinky`), relaxed real-world thresholds (`>= 134°` / `130°` extended) |
+| State Machine | `engine/GestureClassifier.kt` | 22 gestures, Spatial Active Zone gate, `IDLE → ARMED → ACTIVE → COOLDOWN`, 850 ms opposite-swipe retraction lockout, monotonic Expand/Contract detector (aperture, palm scale, thumb–index span) |
+| Global Air Pointer | `ui/components/AirPointerOverlay.kt` | Non-intercepting full-screen crosshair overlay dispatching genuine `ACTION_DOWN` / `ACTION_UP` taps on `rootView` via pinch-click or 750 ms hover-dwell |
+| Action Execution | `control/SystemActionExecutor.kt` | 34 offline actions, guaranteed ±1 hardware volume step, CameraX torch delegation, sanitized `ACTION_DIAL`, exception-safe Intent launches |
+| State & Persistence | `ui/GestureViewModel.kt`, `data/GesturePreferencesRepository.kt` | Display-refresh-synced loop (up to 120 Hz), 2-hand pinch-spread, thumb–index span & open-palm height modulation, one-tap `AUTO` hands-free mode, 2.5% deadband / 18 Hz cap, DataStore JSON persistence |
+| Studio HUD & Lab Guide | `ui/components/HudWidgets.kt`, `HandSkeletonCanvas.kt`, `AnatomicalHandGuideCanvas.kt` | Vertical Pinch Meter Gauge, live `VOL`/`BRT`/`SPAN` drag bar, 6 viewport Air Targets, 4-node stepper, radial hold ring (`Middle_MCP 9`), anatomical human hand Lab guide, PiP Mini Mode |
 
 ---
 
-## 4. 14-Gesture Recognition Matrix
+## 4. 22-Gesture Recognition Matrix
 
-| # | Gesture | Short | Detection Rule | Default Action |
-| :-: | :--- | :---: | :--- | :--- |
-| 1 | **Open Palm** | `PALM` | 4 fingers extended, thumb not curled | Play / Pause Media |
-| 2 | **Pinch** | `PINCH` | Thumb–Index ratio `< engage`, index not clenched in a fist | Air Cursor Click *(or continuous drag in Volume/Bright mode)* |
-| 3 | **OK Sign** | `OK` | Pinch latched + Middle, Ring, Pinky extended | Play / Pause Media |
-| 4 | **Fist** | `FIST` | 4 fingers curled, thumb not extended | Toggle Mute |
-| 5 | **Air Point** | `POINT` | Index extended only | No Action (Pointer Tracking) |
-| 6 | **Peace / Two** | `PEACE` | Index + Middle extended; Ring, Pinky curled | Next Track |
-| 7 | **Three Fingers** | `THREE` | Index + Middle + Ring extended; Pinky curled | Brightness +12% |
-| 8 | **Thumb Up** | `THM+` | Thumb extended upward (`dirY < -0.50`), others curled | Volume +10% |
-| 9 | **Thumb Down** | `THM-` | Thumb extended downward (`dirY > +0.50`), others curled | Volume -10% |
-| 10 | **Rock On** | `ROCK` | Index + Pinky extended; Middle, Ring curled | Arm / Standby Toggle |
-| 11 | **Swipe Left** | `SWP←` | Palm `Vx < -threshold`, `linearity >= 0.78` | Previous Track |
-| 12 | **Swipe Right** | `SWP→` | Palm `Vx > +threshold`, `linearity >= 0.78` | Next Track |
-| 13 | **Swipe Up** | `SWP↑` | Palm `Vy < -threshold`, `linearity >= 0.78` | Scroll Feed Up |
-| 14 | **Swipe Down** | `SWP↓` | Palm `Vy > +threshold`, `linearity >= 0.78` | Scroll Feed Down |
-
----
-
-## 5. 19 System & Hands-Free Phone Actions
-
-| Category | Action | Code | Mechanism & Safety |
-| :--- | :--- | :---: | :--- |
-| **Media** | Play / Pause Media | `PLAY` | `AudioManager.dispatchMediaKeyEvent(KEYCODE_MEDIA_PLAY_PAUSE)` |
-| | Next Track | `NEXT` | `AudioManager.dispatchMediaKeyEvent(KEYCODE_MEDIA_NEXT)` |
-| | Previous Track | `PREV` | `AudioManager.dispatchMediaKeyEvent(KEYCODE_MEDIA_PREVIOUS)` |
-| | Open Music App | `MUS` | Scoped `ACTION_MAIN` + `CATEGORY_APP_MUSIC` |
-| **Audio** | Volume +10% / -10% | `VOL+` / `VOL-` | `STREAM_MUSIC` with guaranteed ±1 hardware step movement |
-| | Toggle Mute | `MUTE` | Saves and restores last non-zero step; DND `SecurityException` guarded |
-| **Display** | Brightness +12% / -12% | `BRT+` / `BRT-` | Safe Activity `window.attributes.screenBrightness` (`0.05..1.0`) |
-| **Pointer** | Air Cursor Click | `CLK` | Virtual cursor ripple & click counter synced to index tip |
-| | Scroll Feed Up / Down | `SCR↑` / `SCR↓` | Stateful virtual scroll telemetry (`0%–100%`) |
-| **Phone / Cool** | Open Phone Dialer | `CALL` | Safe `Intent.ACTION_DIAL` + sanitized `tel:` URI (**never auto-calls**) |
-| | Open Camera App | `CAM` | `MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA` |
-| | Voice Assistant | `VOX` | `Intent.ACTION_VOICE_COMMAND` |
-| | Toggle Flashlight | `TORCH` | CameraX `enableTorch` when rear camera active, else `CameraManager.setTorchMode` |
-| | Go to Home Screen | `HOME` | `Intent.ACTION_MAIN` + `CATEGORY_HOME` |
-| **Safety** | Arm / Standby Toggle | `LOCK` | Master safety gate; always allowed even when disarmed |
-| | No Action | `—` | Leaves gesture unassigned |
+| # | Gesture | Short | Category | Detection Rule | Default Action |
+| :-: | :--- | :---: | :---: | :--- | :--- |
+| 1 | **Open Palm** | `PALM` | Static | 4 fingers extended, thumb not curled | Play / Pause Media |
+| 2 | **Four Fingers** | `FOUR` | Static | 4 fingers extended, thumb tucked/curled | Open Camera App |
+| 3 | **Vulcan Split** | `SPLIT` | Static | 4 ext + wide Middle–Ring V-gap (`>= 1.38×` neighbors) | Device Settings |
+| 4 | **Pinch** | `PINCH` | Static | Thumb–Index ratio `< engage`, not compact fist | Air Cursor Click *(or drag)* |
+| 5 | **OK Sign** | `OK` | Static | Pinch + Middle & Ring extended, Pinky relaxed/ext | Open Music App |
+| 6 | **Fist** | `FIST` | Static | Compact curled fist (thumb not extended) | Toggle Mute |
+| 7 | **Air Point** | `POINT` | Static | Index extended only (thumb not extended) | No Action *(Pointer Aim)* |
+| 8 | **L-Sign / Pointer+** | `L-SIGN` | Static | Thumb + Index extended | Max Brightness (100%) |
+| 9 | **Peace / Two** | `PEACE` | Static | Index + Middle extended | Next Track |
+| 10 | **Three Fingers** | `THREE` | Static | Index + Middle + Ring extended | Brightness +15% |
+| 11 | **Thumb Up** | `THM+` | Static | Thumb extended up (`dirY < -0.50`), others curled | Volume +10% |
+| 12 | **Thumb Down** | `THM-` | Static | Thumb extended down (`dirY > +0.50`), others curled | Volume -10% |
+| 13 | **Pinky Up** | `PINKY` | Static | Pinky extended only (thumb not extended) | Toggle Flashlight |
+| 14 | **Call Me / Shaka** | `SHAKA` | Static | Thumb + Pinky extended | Open Phone Dialer |
+| 15 | **Rock On** | `ROCK` | Static | Index + Pinky extended (thumb not extended) | Arm / Standby Toggle |
+| 16 | **I Love You (ILY)** | `ILY` | Static | Thumb + Index + Pinky extended | Open Music App |
+| 17 | **Hand Expand / Extend** | `EXPD` | Dynamic | Monotonic aperture spread, scale zoom forward, or thumb–index widen | Volume +10% *(quick-bind to Open Media / Bright+)* |
+| 18 | **Hand Contract / Shrink** | `CNTR` | Dynamic | Monotonic aperture close, scale zoom back, or thumb–index shrink | Volume -10% *(quick-bind to Stop Media / Bright-)* |
+| 19 | **Swipe Left** | `SWP←` | Swipe | Palm `Vx < -threshold`, `linearity >= 0.78` | Previous Track |
+| 20 | **Swipe Right** | `SWP→` | Swipe | Palm `Vx > +threshold`, `linearity >= 0.78` | Next Track |
+| 21 | **Swipe Up** | `SWP↑` | Swipe | Palm `Vy < -threshold`, `linearity >= 0.78` | Scroll Feed Up |
+| 22 | **Swipe Down** | `SWP↓` | Swipe | Palm `Vy > +threshold`, `linearity >= 0.78` | Scroll Feed Down |
 
 ---
 
-## 6. Camera Pipeline Fixes & Alignment Design
+## 5. 34 Daily System Actions & 5 Preset Packs
 
+| Category | Included Actions |
+| :--- | :--- |
+| **Media (6)** | Play / Pause (`PLAY`), Next Track (`NEXT`), Previous Track (`PREV`), Seek Forward +10s (`FF+`), Seek Rewind -10s (`RW-`), Stop Media (`STOP`) |
+| **Audio (5)** | Volume +10% (`VOL+`), Volume -10% (`VOL-`), Safe Volume Boost 75% (`75%`), Toggle Mute (`MUTE`), Sound Settings (`SND`) |
+| **Display (5)** | Brightness +15% (`BRT+`), Brightness -15% (`BRT-`), Max Brightness 100% (`100%`), Night Dim 15% (`DIM`), Display Settings (`DISP`) |
+| **Apps (10)** | Music (`MUS`), Phone Dialer (`CALL`, safe `ACTION_DIAL`), Camera (`CAM`), Video Recorder (`VID`), Voice Assistant (`VOX`), Calculator (`CALC`), Calendar (`CAL`), Alarms & Timers (`ALRM`), Contacts (`CONT`), Messages (`MSG`) |
+| **Tools (6)** | Air Cursor Click (`CLK`), Scroll Up (`SCR↑`), Scroll Down (`SCR↓`), Device Settings (`SET`), Toggle Flashlight (`TORCH`), Go Home (`HOME`) |
+| **Safety (2)** | Arm / Standby Toggle (`LOCK`), No Action (`—`) |
+
+**One-Tap Preset Packs (`Map`):** `Default` · `Music DJ` · `Night / Bed` · `Desk Pro` · `Quick Apps`
+
+---
+
+## 6. Camera Pipeline Fixes, 120 FPS & Alignment Design
+
+- **Device-Adaptive High-FPS Negotiation:** `TrackScreen.selectBestHardwareFpsRange()` queries `CameraManager.getCameraCharacteristics()` for `CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES` and picks the highest real hardware range up to `120 FPS`, applying `CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE` to both `Preview` and `ImageAnalysis` via `Camera2Interop.Extender`. The status pill displays the actual negotiated ceiling (e.g., `CV · GPU · 120Hz`, `60Hz`, or `30Hz`).
 - **Zero Aspect-Ratio Drift:** Both `Preview` and `ImageAnalysis` share `AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY` and `previewView.display?.rotation` so landmarks line up pixel-for-pixel under `ScaleType.FILL_CENTER`.
-- **True Mirror Synchronization:** Toggling **Mirror Front Preview & Skeleton** in **Tune** reconfigures CameraX `MirrorMode` (`MIRROR_MODE_ON_FRONT_ONLY` vs `MIRROR_MODE_OFF`) and flips the analysis bitmap identically so handedness and overlay remain accurate in either mode.
-- **Non-Blocking Lifecycle:** `HandTrackerEngine.initialize()` and slider confidence updates run on the background analyzer executor; `onDispose` never calls blocking `cameraProviderFuture.get()`, and the executor shuts down cleanly when leaving `Track`.
-- **Permission Refresh & Error Recovery:** Returning from Android Settings re-checks `CAMERA` permission on `Lifecycle.Event.ON_RESUME`. Runtime camera or model errors surface a clear **Retry Camera** card with a one-tap **Use Simulation Bench** fallback.
+- **True Mirror Synchronization:** Toggling **Mirror Front Preview & Skeleton** in **Tune** reconfigures CameraX `MirrorMode` (`MIRROR_MODE_ON_FRONT_ONLY` vs `MIRROR_MODE_OFF`) and flips the analysis bitmap identically so handedness and overlay remain accurate.
+- **Non-Blocking Lifecycle & Fast Throughput:** `HandTrackerEngine` downscales to `288px` long edge, uses a `140ms` stale in-flight timeout, reuses its RGBA source bitmap, initializes off the UI thread, and guards disposal cleanly. Returning from Android Settings re-checks `CAMERA` permission on `Lifecycle.Event.ON_RESUME`.
 
 ---
 
@@ -256,10 +259,10 @@ Reference chart covering every supported static pose and directional motion swip
 │       │       ├── cv/               # CoordinateMapper.kt, HandTrackerEngine.kt
 │       │       ├── data/GesturePreferencesRepository.kt
 │       │       ├── engine/           # Models, OneEuroFilter, HandGeometry, Classifier, Poses
-│       │       └── ui/               # GestureViewModel, Theme, Components, 4 Screens
+│       │       └── ui/               # GestureViewModel, Theme, AirPointerOverlay, Guide, 4 Screens
 │       └── test/java/com/example/
-│           ├── GestureEngineTest.kt          # 15 physics/geometry/cv unit tests
-│           └── AppConfigRobolectricTest.kt   # 9 security/config/action tests
+│           ├── GestureEngineTest.kt          # 31 physics/geometry/orthogonality/expand tests
+│           └── AppConfigRobolectricTest.kt   # 11 security/config/action/target tests
 ├── .gitignore
 ├── build.gradle.kts
 ├── metadata.json
@@ -272,27 +275,29 @@ Reference chart covering every supported static pose and directional motion swip
 
 ### Prerequisites
 - Android Studio (with JDK 17+ / 21) and Android SDK API 36
-- Physical Android 8.0+ (`API 26+`) device recommended for live camera testing
+- Physical Android 8.0+ (`API 26+`) device recommended for live camera and high-FPS testing
 
 ### Build & Run Tests
 ```bash
-# Run all 33 unit and Robolectric tests
+# Run all 42 unit and Robolectric tests
 ./gradlew :app:testDebugUnitTest --console=plain
 
 # Build debug APK
 ./gradlew :app:assembleDebug
 ```
 
-### Verified Test Suite (`33 / 33` Passing — `QA-01` through `QA-12`)
-- **`GestureEngineTest` (24 tests):** All 10 static poses, scale invariance (`0.65×–1.35×`), tilted-wrist rotation (`±20°`), aspect-ratio invariance (`4:3`, `16:9`, `9:16`), exact joint-angle math & masks, One-Euro jitter attenuation & step response, smoother reset, pinch hysteresis deadband, Fist-vs-Pinch protection, debounce flicker rejection, cooldown suppression, 850 ms opposite-direction retraction lockout, conversational noise rejection, 2.5% / 18 Hz rate-limit & 15 s auto-sleep constants, 2-frame dropout grace vs 6-frame `dropoutReset` & zero re-entry swipe, low-light jitter burst, Spatial Active Zone upper-reach suppression, short fist blip vs sustained fist commit, 4-state machine progression, 4-direction swipes + zigzag rejection, monotonic timestamps, and `4:3`-on-`9:16` / `16:9` coordinate mapping.
-- **`AppConfigRobolectricTest` (9 tests):** `app_name` metadata sync, JSON export/import round-trip, threshold clamping & `0.20f` confidence lower bound, corrupt & >16 KB JSON rejection, quick-dial sanitization, merged manifest permission audit (confirming `INTERNET`, `ACCESS_NETWORK_STATE`, `CALL_PHONE`, and `READ_EXTERNAL_STORAGE` are absent and `allowBackup == false`), brightness clamping, volume step & mute safety, and hands-free phone action delegation.
+### Verified Test Suite (`42 / 42` Passing — Zero Failures)
+- **`GestureEngineTest` (31 tests):** All 16 static poses pairwise orthogonal with confidence `>= 0.75f`, Vulcan spread ratio check, scale invariance (`0.65×–1.35×`), tilted-wrist rotation (`±20°`), aspect-ratio invariance (`4:3`, `16:9`, `9:16`), relaxed-pinky `OK_SIGN` & loose-fist protection, `FOUR_FINGERS` & `PINKY_UP` accuracy, `HAND_EXPAND` / `HAND_CONTRACT` (scale zoom forward/back, thumb–index spread/contract, zero static false triggers), global index pointer sensitivity clamping, One-Euro jitter attenuation & step response, pinch hysteresis deadband, debounce/cooldown suppression, 850 ms retraction lockout, swipe stale-vote clearing, dropout grace vs `dropoutReset`, Active Zone gate, 4-state machine, monotonic timestamps, and `4:3` coordinate mapping.
+- **`AppConfigRobolectricTest` (11 tests):** `app_name` metadata sync, JSON export/import round-trip, threshold clamping & `0.20f` confidence lower bound, corrupt & >16 KB JSON rejection, quick-dial sanitization, merged manifest permission audit (confirming `INTERNET`, `ACCESS_NETWORK_STATE`, `CALL_PHONE`, and `READ_EXTERNAL_STORAGE` are absent and `allowBackup == false`), 34-action offline verification, 6 non-overlapping Air Pointer targets inside Active Zone, brightness clamping, volume step & mute safety, and hands-free action delegation.
 - See [`BUILD_AUDIT.md`](BUILD_AUDIT.md) for the complete verified checklist.
 
 ---
 
 ## 10. Real-World Usage & Troubleshooting
 
+- **Click any button hands-free:** Enable **`IDX PTR`** (in `Track → POINTER` or `Tune`) or tap **`AUTO`** in the Track command strip. Aim with your index finger and either **pinch** or **hold steady for 750 ms** to click any button or bottom nav tab.
+- **Hand Up/Down & Thumb–Index Span:** Switch to **`VOLUME`** or **`BRIGHT`** mode — expand/contract your thumb and index finger (or raise/lower an open palm with `UP/DN ON`) to smoothly dial levels in real time.
 - **Hand isn't detected quickly:** Hold your hand **30–70 cm** from the lens in even lighting, avoid strong backlighting, and lower **MediaPipe Detection Confidence** to `35%–45%` in **Tune**. On the rear camera, tap the **Torch** icon in low light.
-- **Skeleton looks shifted on front camera:** Confirm **Mirror Front Preview & Skeleton** matches how you expect the selfie view to behave, or tap **Retry Camera** after rotating the screen.
-- **Gesture triggers in Standby:** Check the top-left tally badge — **STANDBY** blocks actions by design for safety. Make a **Rock On** gesture (or tap **STANDBY**) to switch back to **ARMED**.
-- **Testing without a camera:** Tap **SIM** in the top bar of **Track**, or open the **Lab** tab to explore every pose, swipe, filter curve, and action command offline.
+- **Skeleton looks shifted on front camera:** Confirm **Mirror Front Preview & Skeleton** matches your view, or tap **Retry Camera** after rotating.
+- **Gesture triggers in Standby:** Check the top-left tally badge — **STANDBY** blocks actions by design. Make a **Rock On** gesture (or tap **STANDBY**) to switch back to **ARMED**.
+- **Testing without a camera:** Tap **SIM** in the top bar of **Track**, or open the **Lab** tab for the anatomical hand guide, all 16 static poses, swipe tests, and live filter oscilloscope.

@@ -223,13 +223,23 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
         startSimulationLoop()
     }
 
-    private fun resolveDeviceFrameDelayMs(): Long {
+    private var lastFrameDelayQueryMs: Long = 0L
+    private var cachedFrameDelayMs: Long = 16L
+    private val velocityHistoryDeque = ArrayDeque<VelocitySample>(48)
+
+    private fun resolveDeviceFrameDelayMs(nowMs: Long = SystemClock.uptimeMillis()): Long {
+        if (lastFrameDelayQueryMs > 0L && (nowMs - lastFrameDelayQueryMs) < 2000L) {
+            return cachedFrameDelayMs
+        }
         val hz = runCatching {
             val dm = getApplication<Application>().getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
             dm?.getDisplay(Display.DEFAULT_DISPLAY)?.refreshRate
         }.getOrNull() ?: 60f
         val clampedHz = hz.coerceIn(30f, 120f)
-        return (1000f / clampedHz).toLong().coerceIn(8L, 33L)
+        val delayMs = (1000f / clampedHz).toLong().coerceIn(8L, 33L)
+        cachedFrameDelayMs = delayMs
+        lastFrameDelayQueryMs = nowMs
+        return delayMs
     }
 
     private fun startSimulationLoop() {
@@ -243,12 +253,13 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
                         cur.calibration.phase != CalibrationPhase.COMPLETE &&
                         cur.latestCameraFrame?.metrics == null)
 
-                val frameDelayMs = resolveDeviceFrameDelayMs()
+                val loopNowMs = SystemClock.uptimeMillis()
+                val frameDelayMs = resolveDeviceFrameDelayMs(loopNowMs)
                 if (shouldTickSim) {
-                    tickSimulation(SystemClock.uptimeMillis(), startTime)
+                    tickSimulation(loopNowMs, startTime)
                     delay(frameDelayMs)
                 } else {
-                    checkIdleAutoSleep(SystemClock.uptimeMillis())
+                    checkIdleAutoSleep(loopNowMs)
                     delay(33L)
                 }
             }
@@ -354,17 +365,12 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
      */
     fun onCameraDetection(detection: RawHandDetection) {
         viewModelScope.launch(Dispatchers.Main.immediate) {
-            _uiState.update {
-                it.copy(
-                    frameDimensions = FrameDimensions(
-                        width = detection.frameWidth,
-                        height = detection.frameHeight,
-                        isFrontCamera = detection.isFrontCamera,
-                        mirrorHorizontal = detection.mirrorHorizontal
-                    ),
-                    cameraError = null
-                )
-            }
+            val newDims = FrameDimensions(
+                width = detection.frameWidth,
+                height = detection.frameHeight,
+                isFrontCamera = detection.isFrontCamera,
+                mirrorHorizontal = detection.mirrorHorizontal
+            )
             val aspectRatio = if (detection.frameHeight > 0) {
                 detection.frameWidth.toFloat() / detection.frameHeight.toFloat()
             } else 1.0f
@@ -466,7 +472,7 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
                 lastTwoHandSpread = null
             }
 
-            handleFrameOutput(output)
+            handleFrameOutput(output, incomingFrameDims = newDims, clearCameraError = true)
         }
     }
 
@@ -475,16 +481,12 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
      */
     fun onCameraNoHand(telemetry: EmptyFrameTelemetry) {
         viewModelScope.launch(Dispatchers.Main.immediate) {
-            _uiState.update {
-                it.copy(
-                    frameDimensions = FrameDimensions(
-                        width = telemetry.frameWidth,
-                        height = telemetry.frameHeight,
-                        isFrontCamera = telemetry.isFrontCamera,
-                        mirrorHorizontal = telemetry.mirrorHorizontal
-                    )
-                )
-            }
+            val newDims = FrameDimensions(
+                width = telemetry.frameWidth,
+                height = telemetry.frameHeight,
+                isFrontCamera = telemetry.isFrontCamera,
+                mirrorHorizontal = telemetry.mirrorHorizontal
+            )
             secondarySmoother.reset()
             lastTwoHandSpread = null
             val output = cameraClassifier.processNoHand(
@@ -492,11 +494,15 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
                 inferenceLatencyMs = telemetry.latencyMs,
                 source = TrackingSource.CAMERA
             )
-            handleFrameOutput(output)
+            handleFrameOutput(output, incomingFrameDims = newDims)
         }
     }
 
-    private fun handleFrameOutput(output: GestureFrameOutput) {
+    private fun handleFrameOutput(
+        output: GestureFrameOutput,
+        incomingFrameDims: FrameDimensions? = null,
+        clearCameraError: Boolean = false
+    ) {
         val state = _uiState.value
         val cfg = state.config
 
@@ -518,6 +524,19 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
         } else {
             output.source == TrackingSource.CAMERA
         }
+
+        var pendingPointerUpdate = false
+        var pendingClearPointer = false
+        var pendingCx = state.systemSnapshot.cursorX
+        var pendingCy = state.systemSnapshot.cursorY
+        var pendingHovered: Int? = null
+        var pendingDwell = 0f
+        var pendingShowGlobalPtr = false
+        var pendingSx = state.screenPointerX
+        var pendingSy = state.screenPointerY
+        var pendingGlobalDwell = 0f
+        var pendingGlobalClickBump = 0
+        var pendingGlobalClickLabel = ""
 
         if (isPrimary) {
             val nowMs = SystemClock.uptimeMillis()
@@ -596,42 +615,28 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
                     screenDwellStartMs = 0L
                 }
 
-                _uiState.update {
-                    it.copy(
-                        systemSnapshot = it.systemSnapshot.copy(cursorX = cx, cursorY = cy),
-                        hoveredAirTargetIndex = nextHovered,
-                        airTargetDwellProgress = nextDwell,
-                        isIndexPointerVisible = showGlobalPtr,
-                        screenPointerX = sx,
-                        screenPointerY = sy,
-                        screenPointerDwellProgress = nextGlobalDwell,
-                        screenPointerClickEventId = it.screenPointerClickEventId + globalClickBump,
-                        screenPointerLastClickLabel = if (globalClickBump > 0) globalClickLabel else it.screenPointerLastClickLabel
-                    )
-                }
+                pendingPointerUpdate = true
+                pendingCx = cx
+                pendingCy = cy
+                pendingHovered = nextHovered
+                pendingDwell = nextDwell
+                pendingShowGlobalPtr = showGlobalPtr
+                pendingSx = sx
+                pendingSy = sy
+                pendingGlobalDwell = nextGlobalDwell
+                pendingGlobalClickBump = globalClickBump
+                pendingGlobalClickLabel = globalClickLabel
             } else {
                 hoveredTargetIdx = null
                 hoverStartMs = 0L
                 screenDwellAnchorX = null
                 screenDwellAnchorY = null
                 screenDwellStartMs = 0L
-                if (_uiState.value.hoveredAirTargetIndex != null ||
-                    _uiState.value.airTargetDwellProgress > 0f ||
-                    _uiState.value.isIndexPointerVisible ||
-                    _uiState.value.isPalmHeightVolumeActive ||
-                    _uiState.value.isSpanControlActive
-                ) {
-                    _uiState.update {
-                        it.copy(
-                            hoveredAirTargetIndex = null,
-                            airTargetDwellProgress = 0f,
-                            isIndexPointerVisible = false,
-                            screenPointerDwellProgress = 0f,
-                            isPalmHeightVolumeActive = false,
-                            isSpanControlActive = false
-                        )
-                    }
-                }
+                pendingClearPointer = state.hoveredAirTargetIndex != null ||
+                    state.airTargetDwellProgress > 0f ||
+                    state.isIndexPointerVisible ||
+                    state.isPalmHeightVolumeActive ||
+                    state.isSpanControlActive
                 lastThumbIndexRatio = null
             }
 
@@ -793,18 +798,51 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
-        // Atomically append oscilloscope velocity history inside update{}
-        _uiState.update { current ->
-            val newHistory = if (isPrimary) {
-                val next = current.velocityHistory + VelocitySample(output.rawTipSpeed, output.filteredTipSpeed)
-                if (next.size > 48) next.drop(next.size - 48) else next
-            } else {
-                current.velocityHistory
+        // Coalesce pointer state, frame dims, frame output, and velocity ring buffer into ONE StateFlow emission
+        if (isPrimary) {
+            if (velocityHistoryDeque.size >= 48) {
+                velocityHistoryDeque.removeFirst()
             }
+            velocityHistoryDeque.addLast(VelocitySample(output.rawTipSpeed, output.filteredTipSpeed))
+        }
+        val shouldEmitHistory = isPrimary && state.isLabActive
+        val historySnapshot = if (shouldEmitHistory) velocityHistoryDeque.toList() else null
+
+        _uiState.update { current ->
+            var next = current
+            if (incomingFrameDims != null && incomingFrameDims != current.frameDimensions) {
+                next = next.copy(frameDimensions = incomingFrameDims)
+            }
+            if (clearCameraError && next.cameraError != null) {
+                next = next.copy(cameraError = null)
+            }
+            if (pendingPointerUpdate) {
+                next = next.copy(
+                    systemSnapshot = next.systemSnapshot.copy(cursorX = pendingCx, cursorY = pendingCy),
+                    hoveredAirTargetIndex = pendingHovered,
+                    airTargetDwellProgress = pendingDwell,
+                    isIndexPointerVisible = pendingShowGlobalPtr,
+                    screenPointerX = pendingSx,
+                    screenPointerY = pendingSy,
+                    screenPointerDwellProgress = pendingGlobalDwell,
+                    screenPointerClickEventId = next.screenPointerClickEventId + pendingGlobalClickBump,
+                    screenPointerLastClickLabel = if (pendingGlobalClickBump > 0) pendingGlobalClickLabel else next.screenPointerLastClickLabel
+                )
+            } else if (pendingClearPointer) {
+                next = next.copy(
+                    hoveredAirTargetIndex = null,
+                    airTargetDwellProgress = 0f,
+                    isIndexPointerVisible = false,
+                    screenPointerDwellProgress = 0f,
+                    isPalmHeightVolumeActive = false,
+                    isSpanControlActive = false
+                )
+            }
+            val newHistory = historySnapshot ?: next.velocityHistory
             if (output.source == TrackingSource.CAMERA) {
-                current.copy(latestCameraFrame = output, velocityHistory = newHistory)
+                next.copy(latestCameraFrame = output, velocityHistory = newHistory)
             } else {
-                current.copy(latestSimFrame = output, velocityHistory = newHistory)
+                next.copy(latestSimFrame = output, velocityHistory = newHistory)
             }
         }
     }
@@ -1006,9 +1044,11 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
         screenDwellAnchorX = null
         screenDwellAnchorY = null
         screenDwellStartMs = 0L
+        val snapshot = if (active) velocityHistoryDeque.toList() else null
         _uiState.update {
             it.copy(
                 isLabActive = active,
+                velocityHistory = snapshot ?: it.velocityHistory,
                 screenPointerDwellProgress = 0f,
                 isPalmHeightVolumeActive = false,
                 isSpanControlActive = false

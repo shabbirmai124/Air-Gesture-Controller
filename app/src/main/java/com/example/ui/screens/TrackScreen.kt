@@ -1,19 +1,27 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
+import android.hardware.display.DisplayManager
+import android.net.Uri
+import android.provider.Settings
 import android.util.Log
 import android.util.Range
 import android.util.Size
+import android.view.Display
 import android.view.Surface
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import androidx.core.app.ActivityCompat
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
@@ -168,6 +176,7 @@ fun TrackScreen(
                 PackageManager.PERMISSION_GRANTED
         )
     }
+    var isPermissionPermanentlyDenied by remember { mutableStateOf(false) }
 
     // Re-check camera permission when returning from Android Settings
     DisposableEffect(lifecycleOwner, context) {
@@ -175,9 +184,14 @@ fun TrackScreen(
             if (event == Lifecycle.Event.ON_RESUME) {
                 val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
                     PackageManager.PERMISSION_GRANTED
+                val wasGranted = hasCameraPermission
                 hasCameraPermission = granted
                 if (granted) {
+                    isPermissionPermanentlyDenied = false
                     viewModel.setCameraError(null)
+                    if (!wasGranted) {
+                        viewModel.setUseSimInTrack(false)
+                    }
                 }
             }
         }
@@ -190,8 +204,20 @@ fun TrackScreen(
     ) { granted ->
         hasCameraPermission = granted
         if (!granted) {
-            viewModel.setCameraError("Camera access declined. Use the simulation bench or allow permission in Settings.")
+            val activity = context.findActivity()
+            val canAskAgain = activity?.let {
+                ActivityCompat.shouldShowRequestPermissionRationale(it, Manifest.permission.CAMERA)
+            } ?: true
+            isPermissionPermanentlyDenied = !canAskAgain
+            viewModel.setCameraError(
+                if (isPermissionPermanentlyDenied) {
+                    "Camera permission is disabled in system settings. Tap Enable Camera to open App Settings, or use the simulation bench."
+                } else {
+                    "Camera access declined. Tap Enable Camera to try again or allow permission in Settings."
+                }
+            )
         } else {
+            isPermissionPermanentlyDenied = false
             viewModel.setCameraError(null)
             viewModel.setUseSimInTrack(false)
         }
@@ -615,7 +641,21 @@ fun TrackScreen(
                     else -> {
                         CameraPermissionEmptyState(
                             errorMessage = uiState.cameraError,
-                            onEnableCamera = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+                            onEnableCamera = {
+                                if (isPermissionPermanentlyDenied) {
+                                    openAppSettings(context)
+                                } else {
+                                    runCatching {
+                                        permissionLauncher.launch(Manifest.permission.CAMERA)
+                                    }.onFailure {
+                                        isPermissionPermanentlyDenied = true
+                                        viewModel.setCameraError(
+                                            "Could not open the camera permission prompt. Tap Enable Camera to open App Settings."
+                                        )
+                                        openAppSettings(context)
+                                    }
+                                }
+                            },
                             onUseSimulation = { viewModel.setUseSimInTrack(true) },
                             onOpenLab = onNavigateToLab,
                             modifier = Modifier.fillMaxSize()
@@ -1632,47 +1672,65 @@ private fun CameraHandPreview(
     }
 
     val analyzerExecutor = remember { Executors.newSingleThreadExecutor() }
+    var trackerErrorHandler by remember { mutableStateOf<(String) -> Unit>({}) }
+    val latestTrackerErrorHandler by rememberUpdatedState(trackerErrorHandler)
 
     val trackerEngine = remember {
         HandTrackerEngine(
             context = context,
             onResult = { latestOnDetection(it) },
             onNoHand = { latestOnNoHand(it) },
-            onError = { msg -> mainExecutor.execute { latestOnError(msg) } }
+            onError = { msg -> mainExecutor.execute { latestTrackerErrorHandler(msg) } }
         )
-    }
-
-    // Properly shut down analyzer executor when composable leaves composition
-    DisposableEffect(Unit) {
-        onDispose {
-            trackerEngine.close()
-            analyzerExecutor.shutdown()
-        }
     }
 
     // Update MediaPipe confidence thresholds off the UI thread whenever sliders change
     LaunchedEffect(detectionConfidence, trackingConfidence) {
         if (!analyzerExecutor.isShutdown) {
-            analyzerExecutor.execute {
-                trackerEngine.updateConfidenceIfNeeded(detectionConfidence, trackingConfidence)
+            runCatching {
+                analyzerExecutor.execute {
+                    trackerEngine.updateConfidenceIfNeeded(detectionConfidence, trackingConfidence)
+                }
             }
         }
     }
 
     DisposableEffect(lifecycleOwner, useFrontCamera, mirrorPreview, retryKey) {
         var disposed = false
+        var activeAnalysis: ImageAnalysis? = null
+        var cameraBindError: String? = null
+        var trackerInitError: String? = null
+
+        fun publishCombinedError() {
+            if (!disposed) {
+                latestOnError(cameraBindError ?: trackerInitError)
+            }
+        }
+
+        trackerErrorHandler = { msg ->
+            if (!disposed) {
+                trackerInitError = msg
+                publishCombinedError()
+            }
+        }
+
         onResetTracker()
         latestOnCameraReadyChanged(false, null, false)
+        publishCombinedError()
 
         // Initialize MediaPipe off the main thread so camera UI stays responsive
         if (!analyzerExecutor.isShutdown) {
-            analyzerExecutor.execute {
-                val initOk = trackerEngine.initialize(latestDetConf, latestTrackConf)
-                if (!disposed) {
-                    mainExecutor.execute {
-                        if (!disposed && initOk) {
-                            latestOnDelegateReady(trackerEngine.delegateLabel())
-                            latestOnError(null)
+            runCatching {
+                analyzerExecutor.execute {
+                    if (disposed || analyzerExecutor.isShutdown) return@execute
+                    val initOk = trackerEngine.initialize(latestDetConf, latestTrackConf)
+                    if (!disposed) {
+                        mainExecutor.execute {
+                            if (!disposed && initOk) {
+                                trackerInitError = null
+                                latestOnDelegateReady(trackerEngine.delegateLabel())
+                                publishCombinedError()
+                            }
                         }
                     }
                 }
@@ -1682,6 +1740,7 @@ private fun CameraHandPreview(
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
         val listener = Runnable {
             if (disposed) return@Runnable
+            if (lifecycleOwner.lifecycle.currentState == Lifecycle.State.DESTROYED) return@Runnable
             try {
                 val cameraProvider = cameraProviderFuture.get()
                 val selector = if (useFrontCamera) {
@@ -1699,13 +1758,17 @@ private fun CameraHandPreview(
                 }
 
                 if (selector == null) {
+                    cameraBindError = "No camera hardware detected on this device. Switch to SIM to explore gestures."
                     latestOnCameraReadyChanged(false, null, false)
-                    latestOnError("No camera hardware detected on this device. Switch to SIM to explore gestures.")
+                    publishCombinedError()
                     return@Runnable
                 }
 
                 val activeIsFront = selector == CameraSelector.DEFAULT_FRONT_CAMERA
-                val targetRotation = previewView.display?.rotation ?: Surface.ROTATION_0
+                val targetRotation = context.getSystemService(DisplayManager::class.java)
+                    ?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation
+                    ?: previewView.display?.rotation
+                    ?: Surface.ROTATION_0
 
                 // Shared 4:3 aspect strategy on BOTH Preview and ImageAnalysis ensures pixel-exact FILL_CENTER alignment
                 val sharedAspectSelector = ResolutionSelector.Builder()
@@ -1730,72 +1793,134 @@ private fun CameraHandPreview(
 
                 // Device-adaptive high-FPS Camera2 target range negotiation (up to 120 FPS where supported)
                 val targetFpsRange = selectBestHardwareFpsRange(context, activeIsFront)
-                val fpsCap = targetFpsRange?.upper ?: 30
-                mainExecutor.execute { onFpsCapNegotiated(fpsCap) }
 
-                val previewBuilder = Preview.Builder()
-                    .setResolutionSelector(sharedAspectSelector)
-                    .setTargetRotation(targetRotation)
-                    .setMirrorMode(previewMirrorMode)
-                if (targetFpsRange != null) {
-                    runCatching {
-                        Camera2Interop.Extender(previewBuilder)
-                            .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, targetFpsRange)
-                    }
-                }
-                val preview = previewBuilder
-                    .build()
-                    .also {
-                        it.surfaceProvider = previewView.surfaceProvider
-                    }
-
-                val analysisBuilder = ImageAnalysis.Builder()
-                    .setResolutionSelector(analysisResSelector)
-                    .setTargetRotation(targetRotation)
-                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
-                if (targetFpsRange != null) {
-                    runCatching {
-                        Camera2Interop.Extender(analysisBuilder)
-                            .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, targetFpsRange)
-                    }
-                }
-                val analysis = analysisBuilder
-                    .build()
-                    .also { imageAnalysis ->
-                        imageAnalysis.setAnalyzer(analyzerExecutor) { proxy ->
-                            trackerEngine.detectLiveFrame(
-                                imageProxy = proxy,
-                                isFrontCamera = activeIsFront,
-                                mirrorHorizontal = latestMirrorPreview
-                            )
+                fun bindWithFpsRange(fpsRange: Range<Int>?): Pair<Camera, ImageAnalysis> {
+                    val previewBuilder = Preview.Builder()
+                        .setResolutionSelector(sharedAspectSelector)
+                        .setTargetRotation(targetRotation)
+                        .setMirrorMode(previewMirrorMode)
+                    if (fpsRange != null) {
+                        runCatching {
+                            Camera2Interop.Extender(previewBuilder)
+                                .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
                         }
                     }
+                    val preview = previewBuilder
+                        .build()
+                        .also {
+                            it.surfaceProvider = previewView.surfaceProvider
+                        }
 
-                cameraProvider.unbindAll()
-                val camera = cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
+                    val analysisBuilder = ImageAnalysis.Builder()
+                        .setResolutionSelector(analysisResSelector)
+                        .setTargetRotation(targetRotation)
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                    if (fpsRange != null) {
+                        runCatching {
+                            Camera2Interop.Extender(analysisBuilder)
+                                .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+                        }
+                    }
+                    val analysis = analysisBuilder
+                        .build()
+                        .also { imageAnalysis ->
+                            imageAnalysis.setAnalyzer(analyzerExecutor) { proxy ->
+                                if (disposed) {
+                                    proxy.close()
+                                } else {
+                                    trackerEngine.detectLiveFrame(
+                                        imageProxy = proxy,
+                                        isFrontCamera = activeIsFront,
+                                        mirrorHorizontal = latestMirrorPreview
+                                    )
+                                }
+                            }
+                        }
+
+                    cameraProvider.unbindAll()
+                    return cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, analysis) to analysis
+                }
+
+                val (camera, boundAnalysis) = if (targetFpsRange != null) {
+                    try {
+                        val result = bindWithFpsRange(targetFpsRange)
+                        mainExecutor.execute { if (!disposed) onFpsCapNegotiated(targetFpsRange.upper) }
+                        result
+                    } catch (rangeError: Throwable) {
+                        Log.w(
+                            "CameraHandPreview",
+                            "Target FPS range $targetFpsRange rejected; falling back to default range.",
+                            rangeError
+                        )
+                        val fallback = bindWithFpsRange(null)
+                        mainExecutor.execute { if (!disposed) onFpsCapNegotiated(30) }
+                        fallback
+                    }
+                } else {
+                    val result = bindWithFpsRange(null)
+                    mainExecutor.execute { if (!disposed) onFpsCapNegotiated(30) }
+                    result
+                }
+
+                activeAnalysis = boundAnalysis
                 val hasFlash = !activeIsFront && camera.cameraInfo.hasFlashUnit()
+                cameraBindError = null
                 latestOnCameraReadyChanged(true, camera, hasFlash)
-                latestOnError(null)
+                publishCombinedError()
             } catch (t: Throwable) {
                 Log.e("CameraHandPreview", "CameraX bind error: ${t.message}", t)
+                cameraBindError = "Camera unavailable (${t.javaClass.simpleName}). Retry or switch to SIM."
                 latestOnCameraReadyChanged(false, null, false)
-                latestOnError("Camera unavailable (${t.javaClass.simpleName}). Retry or switch to SIM.")
+                publishCombinedError()
             }
         }
         cameraProviderFuture.addListener(listener, mainExecutor)
 
         onDispose {
             disposed = true
+            activeAnalysis?.clearAnalyzer()
+            activeAnalysis = null
             if (cameraProviderFuture.isDone) {
                 runCatching { cameraProviderFuture.get().unbindAll() }
             }
             latestOnCameraReadyChanged(false, null, false)
+        }
+    }
+
+    // Declared AFTER the bind effect so CameraX unbinds & clears analyzer before shutting down executor/tracker
+    DisposableEffect(Unit) {
+        onDispose {
             trackerEngine.close()
+            analyzerExecutor.shutdown()
         }
     }
 
     AndroidView(factory = { previewView }, modifier = modifier)
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+private fun openAppSettings(context: Context) {
+    val openedDetails = runCatching {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", context.packageName, null)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    }.isSuccess
+    if (!openedDetails) {
+        runCatching {
+            val fallback = Intent(Settings.ACTION_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(fallback)
+        }
+    }
 }
 
 /**

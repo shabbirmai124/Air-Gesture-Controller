@@ -21,6 +21,12 @@ class GesturePreferencesRepository(private val context: Context) {
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
+        prettyPrint = false
+    }
+
+    private val exportJsonFormatter = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
         prettyPrint = true
     }
 
@@ -40,7 +46,7 @@ class GesturePreferencesRepository(private val context: Context) {
         }
     }
 
-    fun exportJson(config: GestureConfig): String = json.encodeToString(config)
+    fun exportJson(config: GestureConfig): String = exportJsonFormatter.encodeToString(config)
 
     fun importJson(rawJson: String): Result<GestureConfig> = runCatching {
         require(rawJson.length <= MAX_IMPORT_BYTES) { "Profile JSON exceeds maximum safe size." }

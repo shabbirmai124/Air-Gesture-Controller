@@ -31,6 +31,7 @@ import com.example.ui.theme.SkeletonPalm
 import com.example.ui.theme.StatusOk
 import com.example.ui.theme.StatusWarn
 import com.example.ui.theme.TextPrimary
+import kotlin.math.roundToInt
 
 /**
  * Motion-capture studio grade 21-point hand skeleton overlay.
@@ -89,6 +90,23 @@ fun HandSkeletonCanvas(
             typeface = Typeface.MONOSPACE
         }
     }
+    val reusablePath = remember { Path() }
+    val zoneDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(12f, 8f)) }
+    val caliperDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(6f, 5f)) }
+    val spanDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 6f)) }
+    val zoneStroke = remember(zoneDashEffect) { Stroke(width = 2.0f, pathEffect = zoneDashEffect) }
+    val trailStroke = remember { Stroke(width = 3.0f, cap = StrokeCap.Round) }
+    val pinchRingStroke = remember { Stroke(width = 2f) }
+    val debounceBgStroke = remember { Stroke(width = 5f, cap = StrokeCap.Round) }
+    val debounceFgStroke = remember { Stroke(width = 4.5f, cap = StrokeCap.Round) }
+    val targetHoverStroke = remember { Stroke(width = 2.6f) }
+    val targetIdleStroke = remember { Stroke(width = 1.4f) }
+    val rippleStroke = remember { Stroke(width = 3.0f) }
+    val reticleShadowStroke = remember { Stroke(width = 4.5f) }
+    val reticleStroke = remember { Stroke(width = 2.2f) }
+    val smoothedPts = remember { Array(21) { Offset.Zero } }
+    val ghostPts = remember { Array(21) { Offset.Zero } }
+    val secPts = remember { Array(21) { Offset.Zero } }
 
     Canvas(
         modifier = modifier.semantics {
@@ -148,10 +166,7 @@ fun HandSkeletonCanvas(
                 topLeft = Offset(zLeft, zTop),
                 size = Size(zRight - zLeft, zBottom - zTop),
                 cornerRadius = CornerRadius(12f, 12f),
-                style = Stroke(
-                    width = 2.0f,
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f))
-                )
+                style = zoneStroke
             )
             bracketLabelPaint.color = when {
                 hasHand && inZone -> android.graphics.Color.argb(210, 47, 168, 110)
@@ -176,17 +191,17 @@ fun HandSkeletonCanvas(
         // 1. Swipe motion trajectory (clean crisp hairline path)
         val trail = frame.swipe.trailPoints
         if (trail.size >= 2) {
-            val path = Path()
+            reusablePath.reset()
             val start = mapPt(trail.first())
-            path.moveTo(start.x, start.y)
+            reusablePath.moveTo(start.x, start.y)
             for (i in 1 until trail.size) {
                 val p = mapPt(trail[i])
-                path.lineTo(p.x, p.y)
+                reusablePath.lineTo(p.x, p.y)
             }
             drawPath(
-                path = path,
+                path = reusablePath,
                 color = SignalAccent.copy(alpha = 0.72f),
-                style = Stroke(width = 3.0f, cap = StrokeCap.Round)
+                style = trailStroke
             )
             // Start & end markers
             drawCircle(SignalAccent.copy(alpha = 0.35f), radius = 3.5f, center = start)
@@ -225,18 +240,23 @@ fun HandSkeletonCanvas(
 
         // 3. Optional raw noisy ghost skeleton (amber hairline for filter comparison)
         if (showRawGhost && frame.rawLandmarks.size == 21) {
-            val ghost = frame.rawLandmarks.map { mapPt(it) }
+            for (i in 0 until 21) {
+                ghostPts[i] = mapPt(frame.rawLandmarks[i])
+            }
             for ((_, edges) in HandConnections.BONE_GROUPS) {
                 for ((a, b) in edges) {
-                    drawLine(SkeletonGhost, ghost[a], ghost[b], strokeWidth = 1.6f)
+                    drawLine(SkeletonGhost, ghostPts[a], ghostPts[b], strokeWidth = 1.6f)
                 }
             }
-            for (pt in ghost) {
-                drawCircle(SkeletonGhost, radius = 2.2f, center = pt)
+            for (i in 0 until 21) {
+                drawCircle(SkeletonGhost, radius = 2.2f, center = ghostPts[i])
             }
         }
 
-        val pts = frame.smoothedLandmarks.map { mapPt(it) }
+        for (i in 0 until 21) {
+            smoothedPts[i] = mapPt(frame.smoothedLandmarks[i])
+        }
+        val pts = smoothedPts
 
         if (showSkeleton) {
             // 4. Precision monochrome skeletal segments (zero glowing halos)
@@ -265,19 +285,22 @@ fun HandSkeletonCanvas(
                     start = tPos,
                     end = iPos,
                     strokeWidth = if (isLatched) 3.2f else 1.5f,
-                    pathEffect = if (isLatched) null else PathEffect.dashPathEffect(floatArrayOf(6f, 5f))
+                    pathEffect = if (isLatched) null else caliperDashEffect
                 )
                 val mid = Offset((tPos.x + iPos.x) * 0.5f, (tPos.y + iPos.y) * 0.5f)
                 if (isLatched) {
-                    drawCircle(SignalAccent, radius = 14f, center = mid, style = Stroke(width = 2f))
+                    drawCircle(SignalAccent, radius = 14f, center = mid, style = pinchRingStroke)
                 }
                 caliperPaint.color = if (isLatched) {
                     android.graphics.Color.rgb(240, 78, 35)
                 } else {
                     android.graphics.Color.rgb(215, 215, 222)
                 }
+                val hundredths = (metrics.pinchRatio * 100f).roundToInt().coerceAtLeast(0)
+                val frac = hundredths % 100
+                val pinchLabel = if (frac < 10) "${hundredths / 100}.0$frac" else "${hundredths / 100}.$frac"
                 drawContext.canvas.nativeCanvas.drawText(
-                    "%.2f".format(metrics.pinchRatio),
+                    pinchLabel,
                     mid.x + 12f,
                     mid.y - 8f,
                     caliperPaint
@@ -325,7 +348,7 @@ fun HandSkeletonCanvas(
                     useCenter = false,
                     topLeft = ringTopLeft,
                     size = ringSize,
-                    style = Stroke(width = 5f, cap = StrokeCap.Round)
+                    style = debounceBgStroke
                 )
                 drawArc(
                     color = if (frame.debounceProgress >= 0.75f) StatusOk else StatusWarn,
@@ -334,20 +357,22 @@ fun HandSkeletonCanvas(
                     useCenter = false,
                     topLeft = ringTopLeft,
                     size = ringSize,
-                    style = Stroke(width = 4.5f, cap = StrokeCap.Round)
+                    style = debounceFgStroke
                 )
             }
 
             // 8. Secondary hand 21-point skeleton + dual-palm span readout when both hands are visible
             if (frame.secondaryLandmarks.size == 21) {
-                val secPts = frame.secondaryLandmarks.map { mapPt(it) }
+                for (i in 0 until 21) {
+                    secPts[i] = mapPt(frame.secondaryLandmarks[i])
+                }
                 // Delicate span line connecting both hands' Middle_MCP (landmark 9)
                 drawLine(
                     color = StatusOk.copy(alpha = 0.55f),
                     start = pts[9],
                     end = secPts[9],
                     strokeWidth = 1.8f,
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))
+                    pathEffect = spanDashEffect
                 )
                 for ((finger, edges) in HandConnections.BONE_GROUPS) {
                     val secColor = if (finger == null) StatusOk.copy(alpha = 0.45f) else StatusOk.copy(alpha = 0.85f)
@@ -404,7 +429,7 @@ fun HandSkeletonCanvas(
                     topLeft = Offset(left, top),
                     size = Size(rectW, rectH),
                     cornerRadius = CornerRadius(10f, 10f),
-                    style = Stroke(width = if (isHovered) 2.6f else 1.4f)
+                    style = if (isHovered) targetHoverStroke else targetIdleStroke
                 )
                 if (isHovered && airTargetDwellProgress > 0.01f) {
                     val fillW = (rectW - 6f) * airTargetDwellProgress.coerceIn(0f, 1f)
@@ -446,7 +471,7 @@ fun HandSkeletonCanvas(
                     color = SignalAccent.copy(alpha = (1f - clickRippleProgress) * 0.85f),
                     radius = rippleR,
                     center = pointerPos,
-                    style = Stroke(width = 3.0f)
+                    style = rippleStroke
                 )
             }
 
@@ -454,13 +479,13 @@ fun HandSkeletonCanvas(
                 color = Color(0x990D0D0F),
                 radius = outerR + 2f,
                 center = pointerPos,
-                style = Stroke(width = 4.5f)
+                style = reticleShadowStroke
             )
             drawCircle(
                 color = reticleColor,
                 radius = outerR,
                 center = pointerPos,
-                style = Stroke(width = 2.2f)
+                style = reticleStroke
             )
             drawLine(reticleColor, Offset(pointerPos.x - outerR - tickLen, pointerPos.y), Offset(pointerPos.x - outerR + 4f, pointerPos.y), strokeWidth = 2.0f)
             drawLine(reticleColor, Offset(pointerPos.x + outerR - 4f, pointerPos.y), Offset(pointerPos.x + outerR + tickLen, pointerPos.y), strokeWidth = 2.0f)

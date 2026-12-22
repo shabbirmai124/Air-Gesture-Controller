@@ -60,7 +60,12 @@ class SystemActionExecutor(private val context: Context) {
         context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
     }
 
-    @Volatile private var savedNonZeroVolume: Int = currentVolumeStep().coerceAtLeast(1)
+    private val cachedMaxVolumeSteps: Int by lazy {
+        audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+    }
+    @Volatile private var cachedVolumeStep: Int = -1
+    @Volatile private var cachedVolumeReadAtMs: Long = 0L
+    @Volatile private var savedNonZeroVolume: Int = 1
     @Volatile private var virtualBrightness: Float = 0.65f
     @Volatile private var virtualPlaying: Boolean = true
     @Volatile private var virtualTrackIndex: Int = 0
@@ -69,8 +74,8 @@ class SystemActionExecutor(private val context: Context) {
     @Volatile private var torchOn: Boolean = false
 
     fun currentSnapshot(cursorX: Float = 0.5f, cursorY: Float = 0.5f): SystemControlSnapshot {
-        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val maxVol = cachedMaxVolumeSteps
+        val curVol = currentVolumeStep(forceRefresh = false)
         val pct = ((curVol.toFloat() / maxVol.toFloat()) * 100f).roundToInt().coerceIn(0, 100)
         return SystemControlSnapshot(
             volumePercent = pct,
@@ -89,10 +94,12 @@ class SystemActionExecutor(private val context: Context) {
 
     fun setVolumePercent(percent: Int): Int {
         val clamped = percent.coerceIn(0, 100)
-        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val maxVol = cachedMaxVolumeSteps
         val targetStep = ((clamped / 100f) * maxVol).roundToInt().coerceIn(0, maxVol)
         try {
             audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetStep, 0)
+            cachedVolumeStep = targetStep
+            cachedVolumeReadAtMs = SystemClock.uptimeMillis()
             if (targetStep > 0) savedNonZeroVolume = targetStep
         } catch (_: SecurityException) {
             // Safe guard on restricted DND policies
@@ -123,32 +130,36 @@ class SystemActionExecutor(private val context: Context) {
 
         return when (action) {
             SystemAction.VOLUME_UP -> {
-                val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                val curStep = currentVolumeStep()
-                val snap = currentSnapshot()
-                var next = setVolumePercent(snap.volumePercent + 10)
-                if (currentVolumeStep() == curStep && curStep < maxVol) {
+                val maxVol = cachedMaxVolumeSteps
+                val curStep = currentVolumeStep(forceRefresh = true)
+                val curPct = ((curStep.toFloat() / maxVol.toFloat()) * 100f).roundToInt()
+                var next = setVolumePercent(curPct + 10)
+                if (cachedVolumeStep == curStep && curStep < maxVol) {
                     runCatching { audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, curStep + 1, 0) }
+                    cachedVolumeStep = curStep + 1
+                    cachedVolumeReadAtMs = SystemClock.uptimeMillis()
                     savedNonZeroVolume = (curStep + 1).coerceAtLeast(1)
                     next = (((curStep + 1).toFloat() / maxVol.toFloat()) * 100f).roundToInt()
                 }
                 "Volume -> $next%"
             }
             SystemAction.VOLUME_DOWN -> {
-                val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                val curStep = currentVolumeStep()
-                val snap = currentSnapshot()
-                var next = setVolumePercent(snap.volumePercent - 10)
-                if (currentVolumeStep() == curStep && curStep > 0) {
+                val maxVol = cachedMaxVolumeSteps
+                val curStep = currentVolumeStep(forceRefresh = true)
+                val curPct = ((curStep.toFloat() / maxVol.toFloat()) * 100f).roundToInt()
+                var next = setVolumePercent(curPct - 10)
+                if (cachedVolumeStep == curStep && curStep > 0) {
                     runCatching { audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, curStep - 1, 0) }
+                    cachedVolumeStep = curStep - 1
+                    cachedVolumeReadAtMs = SystemClock.uptimeMillis()
                     if (curStep - 1 > 0) savedNonZeroVolume = curStep - 1
                     next = (((curStep - 1).toFloat() / maxVol.toFloat()) * 100f).roundToInt()
                 }
                 "Volume -> $next%"
             }
             SystemAction.TOGGLE_MUTE -> {
-                val cur = currentVolumeStep()
-                val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                val cur = currentVolumeStep(forceRefresh = true)
+                val maxVol = cachedMaxVolumeSteps
                 val target = if (cur > 0) {
                     savedNonZeroVolume = cur
                     0
@@ -157,6 +168,8 @@ class SystemActionExecutor(private val context: Context) {
                 }
                 try {
                     audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+                    cachedVolumeStep = target
+                    cachedVolumeReadAtMs = SystemClock.uptimeMillis()
                 } catch (_: SecurityException) {}
                 if (target == 0) "Audio Muted" else "Audio Unmuted (${(target * 100 / maxVol)}%)"
             }
@@ -388,8 +401,18 @@ class SystemActionExecutor(private val context: Context) {
         }
     }
 
-    private fun currentVolumeStep(): Int =
-        audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+    private fun currentVolumeStep(forceRefresh: Boolean = false): Int {
+        val now = SystemClock.uptimeMillis()
+        val cached = cachedVolumeStep
+        if (!forceRefresh && cached >= 0 && (now - cachedVolumeReadAtMs) < VOLUME_CACHE_TTL_MS) {
+            return cached
+        }
+        val step = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        cachedVolumeStep = step
+        cachedVolumeReadAtMs = now
+        if (step > 0) savedNonZeroVolume = step
+        return step
+    }
 
     private fun dispatchMediaKey(keyCode: Int) {
         try {
@@ -404,6 +427,7 @@ class SystemActionExecutor(private val context: Context) {
     companion object {
         const val DEMO_TRACK_COUNT = 5
         private const val MAX_DIAL_LENGTH = 20
+        private const val VOLUME_CACHE_TTL_MS = 250L
 
         /**
          * Strictly sanitizes quick-dial phone input so only safe dialer characters remain

@@ -96,6 +96,9 @@ class HandTrackerEngine(
 
     // Reused scratch objects on analyzer thread to eliminate GC churn per frame
     private var reusableSrcBitmap: Bitmap? = null
+    private val reusableDstBitmaps = arrayOfNulls<Bitmap>(2)
+    private var dstPoolIndex = 0
+    private val reusableCanvas = Canvas()
     private val transformMatrix = Matrix()
     private val drawPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
@@ -165,6 +168,7 @@ class HandTrackerEngine(
                 .setErrorListener { error ->
                     Log.e(TAG, "MediaPipe runtime error: ${error.message}", error)
                     inFlightFrames.updateAndGet { (it - 1).coerceAtLeast(0) }
+                    if (isClosing.get()) return@setErrorListener
                     if (activeDelegate == "GPU" && !gpuDisabled) {
                         gpuDisabled = true
                         Log.w(TAG, "GPU delegate failed at runtime; switching to CPU fallback.")
@@ -220,6 +224,7 @@ class HandTrackerEngine(
         var tempSrcBitmap: Bitmap? = null
         var finalBitmap: Bitmap? = null
         var dispatched = false
+        var inFlightIncremented = false
         var frameTimeMs = 0L
 
         try {
@@ -259,9 +264,11 @@ class HandTrackerEngine(
             }
             transformMatrix.postTranslate(dstW * 0.5f, dstH * 0.5f)
 
-            finalBitmap = Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(finalBitmap)
-            canvas.drawBitmap(srcBitmap, transformMatrix, drawPaint)
+            val pooled = acquireDstBitmap(dstW, dstH)
+            val isPooled = pooled.first
+            finalBitmap = pooled.second
+            reusableCanvas.setBitmap(finalBitmap)
+            reusableCanvas.drawBitmap(srcBitmap, transformMatrix, drawPaint)
 
             tempSrcBitmap?.recycle()
             tempSrcBitmap = null
@@ -285,24 +292,44 @@ class HandTrackerEngine(
                 )
                 lastDispatchWallMs.set(now)
                 inFlightFrames.incrementAndGet()
+                inFlightIncremented = true
                 landmarker.detectAsync(mpImage, frameTimeMs)
                 dispatched = true
+            }
+            if (!dispatched && isPooled) {
+                finalBitmap = null
             }
         } catch (t: Throwable) {
             Log.e(TAG, "Frame analysis failed: ${t.message}", t)
             if (frameTimeMs > 0L) {
                 pendingFrames.remove(frameTimeMs)
             }
-            if (dispatched) {
+            if (inFlightIncremented) {
                 inFlightFrames.updateAndGet { (it - 1).coerceAtLeast(0) }
             }
         } finally {
-            if (!dispatched) {
-                runCatching { finalBitmap?.recycle() }
+            if (!dispatched && finalBitmap != null && finalBitmap !== reusableDstBitmaps[0] && finalBitmap !== reusableDstBitmaps[1]) {
+                runCatching { finalBitmap.recycle() }
             }
             runCatching { tempSrcBitmap?.recycle() }
             imageProxy.close()
         }
+    }
+
+    private fun acquireDstBitmap(width: Int, height: Int): Pair<Boolean, Bitmap> {
+        if (inFlightFrames.get() == 0) {
+            val slot = dstPoolIndex
+            dstPoolIndex = (dstPoolIndex + 1) and 1
+            val existing = reusableDstBitmaps[slot]
+            if (existing != null && existing.width == width && existing.height == height && !existing.isRecycled) {
+                return true to existing
+            }
+            runCatching { existing?.recycle() }
+            val created = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            reusableDstBitmaps[slot] = created
+            return true to created
+        }
+        return false to Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     }
 
     private fun copyToReusableBitmap(imageProxy: ImageProxy): Bitmap {
@@ -398,6 +425,10 @@ class HandTrackerEngine(
             closeLocked()
             runCatching { reusableSrcBitmap?.recycle() }
             reusableSrcBitmap = null
+            for (i in reusableDstBitmaps.indices) {
+                runCatching { reusableDstBitmaps[i]?.recycle() }
+                reusableDstBitmaps[i] = null
+            }
             isInitializedFlag = false
             pendingFrames.clear()
             inFlightFrames.set(0)

@@ -11,7 +11,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -26,7 +28,10 @@ import androidx.compose.ui.unit.dp
 import com.example.ui.theme.SignalAccent
 import com.example.ui.theme.StatusOk
 import com.example.ui.theme.TextPrimary
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /**
  * Full-screen non-intercepting index-finger Air Pointer overlay.
@@ -48,6 +53,9 @@ fun AirPointerOverlay(
 ) {
     val rootView = LocalView.current.rootView
     val clickRipple = remember { Animatable(0f) }
+    val latestPointerX by rememberUpdatedState(pointerX)
+    val latestPointerY by rememberUpdatedState(pointerY)
+    val latestVisible by rememberUpdatedState(visible)
 
     val badgePaint = remember {
         Paint().apply {
@@ -61,12 +69,14 @@ fun AirPointerOverlay(
 
     // Dispatch a real touch tap on the window root view whenever clickEventId increments
     LaunchedEffect(clickEventId) {
-        if (clickEventId <= 0 || !visible) return@LaunchedEffect
+        if (clickEventId <= 0 || !latestVisible) return@LaunchedEffect
         val w = rootView.width
         val h = rootView.height
+        val safeX = if (latestPointerX.isFinite()) latestPointerX else 0.5f
+        val safeY = if (latestPointerY.isFinite()) latestPointerY else 0.5f
         if (w > 0 && h > 0) {
-            val tapX = pointerX.coerceIn(0.01f, 0.99f) * w.toFloat()
-            val tapY = pointerY.coerceIn(0.01f, 0.99f) * h.toFloat()
+            val tapX = safeX.coerceIn(0.01f, 0.99f) * w.toFloat()
+            val tapY = safeY.coerceIn(0.01f, 0.99f) * h.toFloat()
             dispatchSyntheticTap(rootView, tapX, tapY)
         }
         clickRipple.snapTo(0.02f)
@@ -168,8 +178,8 @@ fun AirPointerOverlay(
 
 private suspend fun dispatchSyntheticTap(rootView: android.view.View, x: Float, y: Float) {
     val downTime = SystemClock.uptimeMillis()
+    var downDispatched = false
     var downEvent: MotionEvent? = null
-    var upEvent: MotionEvent? = null
     try {
         downEvent = MotionEvent.obtain(
             downTime,
@@ -182,23 +192,50 @@ private suspend fun dispatchSyntheticTap(rootView: android.view.View, x: Float, 
             source = InputDevice.SOURCE_TOUCHSCREEN
         }
         rootView.dispatchTouchEvent(downEvent)
+        downDispatched = true
         delay(32L)
-        val upTime = SystemClock.uptimeMillis()
-        upEvent = MotionEvent.obtain(
-            downTime,
-            upTime,
-            MotionEvent.ACTION_UP,
-            x,
-            y,
-            0
-        ).apply {
-            source = InputDevice.SOURCE_TOUCHSCREEN
+        withContext(NonCancellable) {
+            dispatchReleaseEvent(rootView, downTime, MotionEvent.ACTION_UP, x, y)
+            downDispatched = false
         }
+    } catch (_: CancellationException) {
+        if (downDispatched) {
+            withContext(NonCancellable) {
+                dispatchReleaseEvent(rootView, downTime, MotionEvent.ACTION_CANCEL, x, y)
+                downDispatched = false
+            }
+        }
+    } catch (_: Throwable) {
+        if (downDispatched) {
+            runCatching { dispatchReleaseEvent(rootView, downTime, MotionEvent.ACTION_CANCEL, x, y) }
+        }
+    } finally {
+        downEvent?.recycle()
+    }
+}
+
+private fun dispatchReleaseEvent(
+    rootView: android.view.View,
+    downTime: Long,
+    action: Int,
+    x: Float,
+    y: Float
+) {
+    val upEvent = MotionEvent.obtain(
+        downTime,
+        SystemClock.uptimeMillis(),
+        action,
+        x,
+        y,
+        0
+    ).apply {
+        source = InputDevice.SOURCE_TOUCHSCREEN
+    }
+    try {
         rootView.dispatchTouchEvent(upEvent)
     } catch (_: Throwable) {
         // Ignore safely if window detached mid-tap
     } finally {
-        downEvent?.recycle()
-        upEvent?.recycle()
+        upEvent.recycle()
     }
 }

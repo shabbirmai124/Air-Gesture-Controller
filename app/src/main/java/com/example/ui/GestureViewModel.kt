@@ -534,7 +534,7 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
                 var globalClickBump = 0
                 var globalClickLabel = ""
 
-                if (cfg.isArmed && cfg.controlMode == ControlMode.CURSOR) {
+                if (cfg.isArmed && cfg.controlMode == ControlMode.CURSOR && !cfg.globalIndexPointerEnabled) {
                     val hitIdx = AIR_POINTER_TARGETS.indexOfFirst { t ->
                         cx in t.left..t.right && cy in t.top..t.bottom
                     }.takeIf { it >= 0 }
@@ -617,7 +617,9 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
                 screenDwellStartMs = 0L
                 if (_uiState.value.hoveredAirTargetIndex != null ||
                     _uiState.value.airTargetDwellProgress > 0f ||
-                    _uiState.value.isIndexPointerVisible
+                    _uiState.value.isIndexPointerVisible ||
+                    _uiState.value.isPalmHeightVolumeActive ||
+                    _uiState.value.isSpanControlActive
                 ) {
                     _uiState.update {
                         it.copy(
@@ -625,10 +627,12 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
                             airTargetDwellProgress = 0f,
                             isIndexPointerVisible = false,
                             screenPointerDwellProgress = 0f,
-                            isPalmHeightVolumeActive = false
+                            isPalmHeightVolumeActive = false,
+                            isSpanControlActive = false
                         )
                     }
                 }
+                lastThumbIndexRatio = null
             }
 
             // Continuous Thumb-Index Span modulation (expand = UP, contract = DOWN) in Volume / Brightness mode
@@ -642,7 +646,9 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
             if (canSpanDial) {
                 val curPinch = output.metrics!!.pinchRatio
                 val prevPinch = lastThumbIndexRatio
-                if (prevPinch != null) {
+                if (prevPinch == null) {
+                    lastThumbIndexRatio = curPinch
+                } else {
                     val dPinch = curPinch - prevPinch
                     if (abs(dPinch) >= 0.028f) {
                         val spanDeltaPct = dPinch * 125f
@@ -655,6 +661,7 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
                             ) {
                                 lastContinuousUpdateMs = nowMs
                                 lastAppliedVolumePct = lastPinchVolumeAccum
+                                lastThumbIndexRatio = curPinch
                                 val applied = executor.setVolumePercent(lastPinchVolumeAccum.toInt())
                                 _uiState.update {
                                     it.copy(
@@ -665,6 +672,8 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
                                         ).copy(volumePercent = applied)
                                     )
                                 }
+                            } else if ((nowMs - lastContinuousUpdateMs) >= CONTINUOUS_UPDATE_MIN_INTERVAL_MS) {
+                                lastThumbIndexRatio = curPinch
                             }
                         } else {
                             val baseBrt = if (lastAppliedBrightnessPct >= 0f) lastAppliedBrightnessPct else _uiState.value.systemSnapshot.brightnessPercent.toFloat()
@@ -674,6 +683,7 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
                             ) {
                                 lastContinuousUpdateMs = nowMs
                                 lastAppliedBrightnessPct = lastPinchBrightnessAccum
+                                lastThumbIndexRatio = curPinch
                                 val b = executor.setBrightnessPercent(lastPinchBrightnessAccum.toInt())
                                 _uiState.update {
                                     it.copy(
@@ -685,11 +695,15 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
                                         )
                                     )
                                 }
+                            } else if ((nowMs - lastContinuousUpdateMs) >= CONTINUOUS_UPDATE_MIN_INTERVAL_MS) {
+                                lastThumbIndexRatio = curPinch
                             }
                         }
                     }
                 }
-                lastThumbIndexRatio = curPinch
+                if (spanDroveUpdate) {
+                    lastPinchControlY = if (output.isPinchLatched) output.metrics!!.indexTip.y else output.metrics!!.palmCenter.y
+                }
             } else {
                 lastThumbIndexRatio = null
                 if (_uiState.value.isSpanControlActive) {
@@ -808,7 +822,10 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
             mappedAction == SystemAction.CURSOR_CLICK &&
             (cfg.controlMode == ControlMode.VOLUME || cfg.controlMode == ControlMode.BRIGHTNESS)
 
-        val activeHoverTarget = if (cfg.controlMode == ControlMode.CURSOR && gesture == GestureType.PINCH) {
+        val activeHoverTarget = if (cfg.controlMode == ControlMode.CURSOR &&
+            !cfg.globalIndexPointerEnabled &&
+            gesture == GestureType.PINCH
+        ) {
             _uiState.value.hoveredAirTargetIndex?.let { AIR_POINTER_TARGETS.getOrNull(it) }
         } else null
 
@@ -934,11 +951,23 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
         cameraClassifier.reset()
         secondarySmoother.reset()
         lastPinchControlY = null
+        lastThumbIndexRatio = null
         lastTwoHandSpread = null
         lastAppliedVolumePct = -1f
         lastAppliedBrightnessPct = -1f
+        screenDwellAnchorX = null
+        screenDwellAnchorY = null
+        screenDwellStartMs = 0L
         hasSeenHandInSession = false
-        _uiState.update { it.copy(latestCameraFrame = null) }
+        _uiState.update {
+            it.copy(
+                latestCameraFrame = null,
+                isIndexPointerVisible = false,
+                screenPointerDwellProgress = 0f,
+                isPalmHeightVolumeActive = false,
+                isSpanControlActive = false
+            )
+        }
     }
 
     /**
@@ -949,6 +978,7 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
         simClassifier.reset()
         secondarySmoother.reset()
         lastPinchControlY = null
+        lastThumbIndexRatio = null
         lastTwoHandSpread = null
         lastAppliedVolumePct = -1f
         lastAppliedBrightnessPct = -1f
@@ -963,6 +993,7 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
                 isIndexPointerVisible = false,
                 screenPointerDwellProgress = 0f,
                 isPalmHeightVolumeActive = false,
+                isSpanControlActive = false,
                 lastBannerMessage = "Emergency Pause → STANDBY",
                 lastBannerTimestampMs = SystemClock.uptimeMillis()
             )
@@ -971,17 +1002,36 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
 
     fun setLabActive(active: Boolean) {
         lastPinchControlY = null
-        _uiState.update { it.copy(isLabActive = active) }
+        lastThumbIndexRatio = null
+        screenDwellAnchorX = null
+        screenDwellAnchorY = null
+        screenDwellStartMs = 0L
+        _uiState.update {
+            it.copy(
+                isLabActive = active,
+                screenPointerDwellProgress = 0f,
+                isPalmHeightVolumeActive = false,
+                isSpanControlActive = false
+            )
+        }
     }
 
     fun setUseSimInTrack(useSim: Boolean) {
         cameraClassifier.reset()
         simClassifier.reset()
         lastPinchControlY = null
+        lastThumbIndexRatio = null
+        screenDwellAnchorX = null
+        screenDwellAnchorY = null
+        screenDwellStartMs = 0L
         _uiState.update {
             it.copy(
                 useSimInTrack = useSim,
-                latestCameraFrame = if (useSim) null else it.latestCameraFrame
+                latestCameraFrame = if (useSim) null else it.latestCameraFrame,
+                isIndexPointerVisible = false,
+                screenPointerDwellProgress = 0f,
+                isPalmHeightVolumeActive = false,
+                isSpanControlActive = false
             )
         }
     }
@@ -1202,10 +1252,17 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
             pinchReleaseThreshold = safeRelease,
             quickDialNumber = SystemActionExecutor.sanitizeDialNumber(updated.quickDialNumber)
         )
-        if (normalized.controlMode != prev.controlMode || !normalized.isArmed) {
+        val modeOrArmReset = normalized.controlMode != prev.controlMode ||
+            !normalized.isArmed ||
+            normalized.globalIndexPointerEnabled != prev.globalIndexPointerEnabled
+        if (modeOrArmReset) {
             lastPinchControlY = null
+            lastThumbIndexRatio = null
             lastAppliedVolumePct = -1f
             lastAppliedBrightnessPct = -1f
+            screenDwellAnchorX = null
+            screenDwellAnchorY = null
+            screenDwellStartMs = 0L
         }
         if (normalized.isArmed && !prev.isArmed) {
             hasSeenHandInSession = false
@@ -1214,11 +1271,20 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
         if (normalized.useFrontCamera != prev.useFrontCamera || normalized.mirrorPreview != prev.mirrorPreview) {
             cameraClassifier.reset()
             lastPinchControlY = null
+            lastThumbIndexRatio = null
         }
         cameraClassifier.updateConfig(normalized)
         simClassifier.updateConfig(normalized)
         secondarySmoother.updateParams(normalized.oneEuroMinCutoff, normalized.oneEuroBeta)
-        _uiState.update { it.copy(config = normalized) }
+        _uiState.update {
+            it.copy(
+                config = normalized,
+                isIndexPointerVisible = if (!normalized.isArmed || !normalized.globalIndexPointerEnabled) false else it.isIndexPointerVisible,
+                screenPointerDwellProgress = if (modeOrArmReset) 0f else it.screenPointerDwellProgress,
+                isPalmHeightVolumeActive = if (modeOrArmReset) false else it.isPalmHeightVolumeActive,
+                isSpanControlActive = if (modeOrArmReset) false else it.isSpanControlActive
+            )
+        }
         viewModelScope.launch {
             repo.saveConfig(normalized)
         }

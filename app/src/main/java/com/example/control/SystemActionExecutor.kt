@@ -96,15 +96,21 @@ class SystemActionExecutor(private val context: Context) {
         val clamped = percent.coerceIn(0, 100)
         val maxVol = cachedMaxVolumeSteps
         val targetStep = ((clamped / 100f) * maxVol).roundToInt().coerceIn(0, maxVol)
-        try {
+        return try {
             audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetStep, 0)
             cachedVolumeStep = targetStep
             cachedVolumeReadAtMs = SystemClock.uptimeMillis()
             if (targetStep > 0) savedNonZeroVolume = targetStep
+            ((targetStep.toFloat() / maxVol.toFloat()) * 100f).roundToInt()
         } catch (_: SecurityException) {
-            // Safe guard on restricted DND policies
+            // Safe guard on restricted DND policies: return the real system volume
+            val actualStep = currentVolumeStep(forceRefresh = true)
+            ((actualStep.toFloat() / maxVol.toFloat()) * 100f).roundToInt()
         }
-        return ((targetStep.toFloat() / maxVol.toFloat()) * 100f).roundToInt()
+    }
+
+    fun syncTorchState(enabled: Boolean) {
+        torchOn = enabled
     }
 
     fun setBrightnessPercent(percent: Int): Float {
@@ -135,11 +141,15 @@ class SystemActionExecutor(private val context: Context) {
                 val curPct = ((curStep.toFloat() / maxVol.toFloat()) * 100f).roundToInt()
                 var next = setVolumePercent(curPct + 10)
                 if (cachedVolumeStep == curStep && curStep < maxVol) {
-                    runCatching { audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, curStep + 1, 0) }
-                    cachedVolumeStep = curStep + 1
-                    cachedVolumeReadAtMs = SystemClock.uptimeMillis()
-                    savedNonZeroVolume = (curStep + 1).coerceAtLeast(1)
-                    next = (((curStep + 1).toFloat() / maxVol.toFloat()) * 100f).roundToInt()
+                    val target = curStep + 1
+                    runCatching {
+                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+                    }.onSuccess {
+                        cachedVolumeStep = target
+                        cachedVolumeReadAtMs = SystemClock.uptimeMillis()
+                        savedNonZeroVolume = target.coerceAtLeast(1)
+                        next = ((target.toFloat() / maxVol.toFloat()) * 100f).roundToInt()
+                    }
                 }
                 "Volume -> $next%"
             }
@@ -149,11 +159,15 @@ class SystemActionExecutor(private val context: Context) {
                 val curPct = ((curStep.toFloat() / maxVol.toFloat()) * 100f).roundToInt()
                 var next = setVolumePercent(curPct - 10)
                 if (cachedVolumeStep == curStep && curStep > 0) {
-                    runCatching { audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, curStep - 1, 0) }
-                    cachedVolumeStep = curStep - 1
-                    cachedVolumeReadAtMs = SystemClock.uptimeMillis()
-                    if (curStep - 1 > 0) savedNonZeroVolume = curStep - 1
-                    next = (((curStep - 1).toFloat() / maxVol.toFloat()) * 100f).roundToInt()
+                    val target = curStep - 1
+                    runCatching {
+                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+                    }.onSuccess {
+                        cachedVolumeStep = target
+                        cachedVolumeReadAtMs = SystemClock.uptimeMillis()
+                        if (target > 0) savedNonZeroVolume = target
+                        next = ((target.toFloat() / maxVol.toFloat()) * 100f).roundToInt()
+                    }
                 }
                 "Volume -> $next%"
             }
@@ -170,8 +184,10 @@ class SystemActionExecutor(private val context: Context) {
                     audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
                     cachedVolumeStep = target
                     cachedVolumeReadAtMs = SystemClock.uptimeMillis()
-                } catch (_: SecurityException) {}
-                if (target == 0) "Audio Muted" else "Audio Unmuted (${(target * 100 / maxVol)}%)"
+                    if (target == 0) "Audio Muted" else "Audio Unmuted (${(target * 100 / maxVol)}%)"
+                } catch (_: SecurityException) {
+                    "Volume locked (DND policy)"
+                }
             }
             SystemAction.TOGGLE_PLAY_PAUSE -> {
                 virtualPlaying = !virtualPlaying

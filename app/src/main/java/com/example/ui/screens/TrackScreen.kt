@@ -56,8 +56,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
@@ -236,12 +238,12 @@ fun TrackScreen(
         uiState.latestCameraFrame
     }
 
-    val showBanner = remember(uiState.lastBannerTimestampMs) { mutableStateOf(false) }
+    var showBanner by remember { mutableStateOf(false) }
     LaunchedEffect(uiState.lastBannerTimestampMs) {
         if (uiState.lastBannerTimestampMs > 0L) {
-            showBanner.value = true
+            showBanner = true
             delay(1600L)
-            showBanner.value = false
+            showBanner = false
         }
     }
 
@@ -259,6 +261,7 @@ fun TrackScreen(
     LaunchedEffect(uiState.config.useFrontCamera, uiState.useSimInTrack) {
         if (uiState.config.useFrontCamera || uiState.useSimInTrack) {
             torchEnabled = false
+            viewModel.syncTorchState(false)
             runCatching { boundCamera?.cameraControl?.enableTorch(false) }
         }
     }
@@ -268,8 +271,11 @@ fun TrackScreen(
         val cam = boundCamera
         if (!uiState.useSimInTrack && hasTorchUnit && cam != null) {
             viewModel.registerTorchHandler { enable ->
-                torchEnabled = enable
-                runCatching { cam.cameraControl.enableTorch(enable) }.isSuccess
+                val ok = runCatching { cam.cameraControl.enableTorch(enable) }.isSuccess
+                if (ok) {
+                    torchEnabled = enable
+                }
+                ok
             }
         } else {
             viewModel.registerTorchHandler(null)
@@ -404,8 +410,12 @@ fun TrackScreen(
                         IconButton(
                             onClick = {
                                 val next = !torchEnabled
-                                torchEnabled = next
-                                runCatching { boundCamera?.cameraControl?.enableTorch(next) }
+                                val cam = boundCamera ?: return@IconButton
+                                val ok = runCatching { cam.cameraControl.enableTorch(next) }.isSuccess
+                                if (ok) {
+                                    torchEnabled = next
+                                    viewModel.syncTorchState(next)
+                                }
                             },
                             modifier = Modifier.testTag("torch_toggle_button")
                         ) {
@@ -679,7 +689,7 @@ fun TrackScreen(
 
                 // Minimal committed action toast centered at top of viewport
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = showBanner.value && uiState.lastBannerMessage.isNotBlank(),
+                    visible = showBanner && uiState.lastBannerMessage.isNotBlank(),
                     enter = fadeIn(),
                     exit = fadeOut(),
                     modifier = Modifier
@@ -828,6 +838,7 @@ private fun TrackControlDeck(
     Column(
         modifier = modifier
             .background(SlateSurface)
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {

@@ -74,6 +74,7 @@ class HandTrackerEngine(
     private val landmarkerLock = Any()
     private var handLandmarker: HandLandmarker? = null
     private val isClosing = AtomicBoolean(false)
+    private val fallbackScheduled = AtomicBoolean(false)
     private val lastTimestampMs = AtomicLong(0L)
     private val lastDispatchWallMs = AtomicLong(0L)
     private val inFlightFrames = AtomicInteger(0)
@@ -115,33 +116,44 @@ class HandTrackerEngine(
         // Presence threshold slightly relaxed relative to detection for reliable real-world capture
         val normPresence = (normDet * 0.85f).coerceIn(MIN_CONFIDENCE, 0.90f)
 
-        synchronized(landmarkerLock) {
+        val initialized = synchronized(landmarkerLock) {
             isClosing.set(false)
-            closeLocked()
-            pendingFrames.clear()
-            inFlightFrames.set(0)
-            lastDetConf = normDet
-            lastTrackConf = normTrack
+            initializeLocked(normDet, normPresence, normTrack)
+        }
 
-            if (!gpuDisabled) {
-                val gpuOk = tryCreateLocked(Delegate.GPU, normDet, normPresence, normTrack)
-                if (gpuOk) {
-                    activeDelegate = "GPU"
-                    isInitializedFlag = true
-                    return true
-                }
-                gpuDisabled = true
-            }
-            val cpuOk = tryCreateLocked(Delegate.CPU, normDet, normPresence, normTrack)
-            if (cpuOk) {
-                activeDelegate = "CPU"
+        if (!initialized) {
+            onError("Hand tracking model could not start on this device. Retry or switch to SIM.")
+        }
+        return initialized
+    }
+
+    private fun initializeLocked(
+        normDet: Float,
+        normPresence: Float,
+        normTrack: Float
+    ): Boolean {
+        closeLocked()
+        pendingFrames.clear()
+        inFlightFrames.set(0)
+        lastDetConf = normDet
+        lastTrackConf = normTrack
+
+        if (!gpuDisabled) {
+            val gpuOk = tryCreateLocked(Delegate.GPU, normDet, normPresence, normTrack)
+            if (gpuOk) {
+                activeDelegate = "GPU"
                 isInitializedFlag = true
                 return true
             }
-            isInitializedFlag = false
+            gpuDisabled = true
         }
-
-        onError("Hand tracking model could not start on this device. Retry or switch to SIM.")
+        val cpuOk = tryCreateLocked(Delegate.CPU, normDet, normPresence, normTrack)
+        if (cpuOk) {
+            activeDelegate = "CPU"
+            isInitializedFlag = true
+            return true
+        }
+        isInitializedFlag = false
         return false
     }
 
@@ -168,13 +180,43 @@ class HandTrackerEngine(
                 .setErrorListener { error ->
                     Log.e(TAG, "MediaPipe runtime error: ${error.message}", error)
                     inFlightFrames.updateAndGet { (it - 1).coerceAtLeast(0) }
-                    if (isClosing.get()) return@setErrorListener
-                    if (activeDelegate == "GPU" && !gpuDisabled) {
-                        gpuDisabled = true
-                        Log.w(TAG, "GPU delegate failed at runtime; switching to CPU fallback.")
-                        initialize(lastDetConf, lastTrackConf)
-                    } else {
-                        onError(error.message ?: "Hand tracking runtime error.")
+                    val fallbackAction = synchronized(landmarkerLock) {
+                        if (isClosing.get()) return@setErrorListener
+                        when {
+                            activeDelegate == "GPU" && !gpuDisabled && fallbackScheduled.compareAndSet(false, true) -> {
+                                gpuDisabled = true
+                                1
+                            }
+                            fallbackScheduled.get() -> 2
+                            else -> 0
+                        }
+                    }
+                    when (fallbackAction) {
+                        1 -> {
+                            Log.w(TAG, "GPU delegate failed at runtime; switching to CPU fallback.")
+                            Thread({
+                                var failed = false
+                                try {
+                                    synchronized(landmarkerLock) {
+                                        if (!isClosing.get()) {
+                                            val det = lastDetConf.coerceIn(MIN_CONFIDENCE, MAX_CONFIDENCE)
+                                            val track = lastTrackConf.coerceIn(MIN_CONFIDENCE, MAX_CONFIDENCE)
+                                            val presence = (det * 0.85f).coerceIn(MIN_CONFIDENCE, 0.90f)
+                                            failed = !initializeLocked(det, presence, track)
+                                        }
+                                    }
+                                    if (failed) {
+                                        onError("Hand tracking model could not start on this device. Retry or switch to SIM.")
+                                    }
+                                } finally {
+                                    fallbackScheduled.set(false)
+                                }
+                            }, "HandTrackerCpuFallback").apply {
+                                isDaemon = true
+                                start()
+                            }
+                        }
+                        0 -> onError(error.message ?: "Hand tracking runtime error.")
                     }
                 }
                 .build()

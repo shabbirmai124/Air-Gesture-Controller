@@ -64,6 +64,7 @@ class GesturePreferencesRepository(private val context: Context) {
             debounceFrames = parsed.debounceFrames.coerceIn(2, 10),
             cooldownMs = parsed.cooldownMs.coerceIn(150L, 1500L),
             swipeVelocityThreshold = parsed.swipeVelocityThreshold.coerceIn(1.0f, 4.5f),
+            pointerSensitivity = parsed.pointerSensitivity.coerceIn(1.0f, 2.2f),
             quickDialNumber = com.example.control.SystemActionExecutor.sanitizeDialNumber(parsed.quickDialNumber)
         )
     }

@@ -419,7 +419,8 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
             )
 
             // Optional Two-Hand Pinch-Spread Volume / Brightness control when BOTH hands actively pinch
-            if (cfg.isArmed && smoothedSecondary.size == 21 && output.isPinchLatched && output.metrics != null &&
+            val isCameraPrimary = !_uiState.value.isLabActive && !_uiState.value.useSimInTrack
+            if (isCameraPrimary && cfg.isArmed && smoothedSecondary.size == 21 && output.isPinchLatched && output.metrics != null &&
                 (cfg.controlMode == ControlMode.VOLUME || cfg.controlMode == ControlMode.BRIGHTNESS)
             ) {
                 val secMetrics = HandGeometry.extract(smoothedSecondary, aspectRatio)
@@ -985,6 +986,13 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
         torchToggleHandler = handler
     }
 
+    fun syncTorchState(enabled: Boolean) {
+        executor.syncTorchState(enabled)
+        _uiState.update {
+            it.copy(systemSnapshot = executor.currentSnapshot(it.systemSnapshot.cursorX, it.systemSnapshot.cursorY))
+        }
+    }
+
     fun resetCameraTracker() {
         cameraClassifier.reset()
         secondarySmoother.reset()
@@ -1025,6 +1033,7 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
         screenDwellAnchorY = null
         screenDwellStartMs = 0L
         torchToggleHandler?.invoke(false)
+        executor.syncTorchState(false)
         updateConfig { it.copy(isArmed = false) }
         _uiState.update {
             it.copy(
@@ -1032,6 +1041,7 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
                 screenPointerDwellProgress = 0f,
                 isPalmHeightVolumeActive = false,
                 isSpanControlActive = false,
+                systemSnapshot = executor.currentSnapshot(it.systemSnapshot.cursorX, it.systemSnapshot.cursorY),
                 lastBannerMessage = "Emergency Pause → STANDBY",
                 lastBannerTimestampMs = SystemClock.uptimeMillis()
             )
@@ -1286,10 +1296,16 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
         val safeEngage = updated.pinchEngageThreshold.coerceIn(0.16f, 0.48f)
         val safeRelease = max(updated.pinchReleaseThreshold, safeEngage + 0.08f).coerceAtMost(0.72f)
         val normalized = updated.copy(
+            oneEuroMinCutoff = updated.oneEuroMinCutoff.coerceIn(0.3f, 4.0f),
+            oneEuroBeta = updated.oneEuroBeta.coerceIn(0.002f, 0.20f),
             detectionConfidence = updated.detectionConfidence.coerceIn(0.20f, 0.92f),
             trackingConfidence = updated.trackingConfidence.coerceIn(0.20f, 0.92f),
             pinchEngageThreshold = safeEngage,
             pinchReleaseThreshold = safeRelease,
+            debounceFrames = updated.debounceFrames.coerceIn(2, 10),
+            cooldownMs = updated.cooldownMs.coerceIn(150L, 1500L),
+            swipeVelocityThreshold = updated.swipeVelocityThreshold.coerceIn(1.0f, 4.5f),
+            pointerSensitivity = updated.pointerSensitivity.coerceIn(1.0f, 2.2f),
             quickDialNumber = SystemActionExecutor.sanitizeDialNumber(updated.quickDialNumber)
         )
         val modeOrArmReset = normalized.controlMode != prev.controlMode ||

@@ -651,11 +651,14 @@ class GestureClassifier(
     }
 
     private fun updateFps(timestampMs: Long) {
-        if (lastTimestampMs > 0L) {
-            val delta = (timestampMs - lastTimestampMs).coerceAtLeast(1L)
-            val instFps = (1000f / delta).coerceIn(1f, 120f)
-            lastFps = if (lastFps == 0f) instFps else lastFps * 0.85f + instFps * 0.15f
+        if (lastTimestampMs == 0L) {
+            lastTimestampMs = timestampMs
+            return
         }
+        if (timestampMs <= lastTimestampMs) return
+        val delta = timestampMs - lastTimestampMs
+        val instFps = (1000f / delta).coerceIn(1f, 120f)
+        lastFps = if (lastFps == 0f) instFps else lastFps * 0.85f + instFps * 0.15f
         lastTimestampMs = timestampMs
     }
 

@@ -263,6 +263,7 @@ data class GestureEventEntry(
 @Serializable
 data class GestureConfig(
     val isArmed: Boolean = true,
+    val commandsEnabled: Boolean = true,
     val controlMode: ControlMode = ControlMode.VOLUME,
     val useFrontCamera: Boolean = true,
     val mirrorPreview: Boolean = true,

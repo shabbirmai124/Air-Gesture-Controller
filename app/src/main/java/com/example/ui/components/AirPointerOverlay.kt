@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
@@ -67,9 +68,22 @@ fun AirPointerOverlay(
         }
     }
 
-    // Dispatch a real touch tap on the window root view whenever clickEventId increments
+    val lastHandledClickEventId = remember { mutableIntStateOf(clickEventId) }
+
+    LaunchedEffect(visible) {
+        if (!visible) {
+            clickRipple.snapTo(0f)
+        }
+    }
+
+    // Dispatch a real touch tap on the window root view only for NEW clickEventId increments
     LaunchedEffect(clickEventId) {
-        if (clickEventId <= 0 || !latestVisible) return@LaunchedEffect
+        if (clickEventId <= lastHandledClickEventId.intValue) {
+            lastHandledClickEventId.intValue = clickEventId
+            return@LaunchedEffect
+        }
+        lastHandledClickEventId.intValue = clickEventId
+        if (!latestVisible) return@LaunchedEffect
         val w = rootView.width
         val h = rootView.height
         val safeX = if (latestPointerX.isFinite()) latestPointerX else 0.5f
@@ -93,8 +107,10 @@ fun AirPointerOverlay(
                 contentDescription = "Global index finger air pointer cursor"
             }
     ) {
-        val cx = pointerX.coerceIn(0.01f, 0.99f) * size.width
-        val cy = pointerY.coerceIn(0.01f, 0.99f) * size.height
+        val safePx = if (pointerX.isFinite()) pointerX else 0.5f
+        val safePy = if (pointerY.isFinite()) pointerY else 0.5f
+        val cx = safePx.coerceIn(0.01f, 0.99f) * size.width
+        val cy = safePy.coerceIn(0.01f, 0.99f) * size.height
         val center = Offset(cx, cy)
 
         val baseRadius = if (isClicking) 13.dp.toPx() else 18.dp.toPx()

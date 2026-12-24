@@ -234,4 +234,19 @@ class AppConfigRobolectricTest {
             }
         }
     }
+
+    @Test
+    fun `commandsEnabled defaults to true and round trips via json`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = GesturePreferencesRepository(context)
+
+        // Legacy profile without commandsEnabled field should keep commands enabled by default
+        val legacy = repo.importJson("""{"isArmed": true}""").getOrThrow()
+        assertTrue(legacy.commandsEnabled)
+
+        val previewOnly = GestureConfig(commandsEnabled = false)
+        val exported = repo.exportJson(previewOnly)
+        val imported = repo.importJson(exported).getOrThrow()
+        assertTrue(!imported.commandsEnabled)
+    }
 }

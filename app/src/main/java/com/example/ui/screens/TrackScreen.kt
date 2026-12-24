@@ -34,8 +34,6 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -113,6 +111,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -480,6 +479,7 @@ fun TrackScreen(
                                 }
                         ) {
                             val liveControlActive = uiState.config.isArmed &&
+                                uiState.config.commandsEnabled &&
                                 activeFrame?.isInActiveZone == true &&
                                 (uiState.config.controlMode == ControlMode.VOLUME || uiState.config.controlMode == ControlMode.BRIGHTNESS) &&
                                 (activeFrame.isPinchLatched || uiState.isPalmHeightVolumeActive || uiState.isSpanControlActive)
@@ -516,7 +516,7 @@ fun TrackScreen(
                                 clickRippleProgress = clickRipple.value,
                                 activeControlLabel = liveControlLabel,
                                 activeControlPercent = liveControlPct,
-                                airTargets = if (uiState.config.controlMode == ControlMode.CURSOR && !uiState.config.globalIndexPointerEnabled && uiState.config.isArmed) GestureViewModel.AIR_POINTER_TARGETS else emptyList(),
+                                airTargets = if (uiState.config.controlMode == ControlMode.CURSOR && !uiState.config.globalIndexPointerEnabled && uiState.config.isArmed && uiState.config.commandsEnabled) GestureViewModel.AIR_POINTER_TARGETS else emptyList(),
                                 hoveredAirTargetIndex = uiState.hoveredAirTargetIndex,
                                 airTargetDwellProgress = uiState.airTargetDwellProgress,
                                 modifier = Modifier.fillMaxSize()
@@ -545,6 +545,7 @@ fun TrackScreen(
                             modifier = Modifier.fillMaxSize()
                         )
                         val liveControlActive = uiState.config.isArmed &&
+                            uiState.config.commandsEnabled &&
                             activeFrame?.isInActiveZone == true &&
                             (uiState.config.controlMode == ControlMode.VOLUME || uiState.config.controlMode == ControlMode.BRIGHTNESS) &&
                             (activeFrame.isPinchLatched || uiState.isPalmHeightVolumeActive || uiState.isSpanControlActive)
@@ -580,7 +581,7 @@ fun TrackScreen(
                             clickRippleProgress = clickRipple.value,
                             activeControlLabel = liveControlLabel,
                             activeControlPercent = liveControlPct,
-                            airTargets = if (uiState.config.controlMode == ControlMode.CURSOR && !uiState.config.globalIndexPointerEnabled && uiState.config.isArmed) GestureViewModel.AIR_POINTER_TARGETS else emptyList(),
+                            airTargets = if (uiState.config.controlMode == ControlMode.CURSOR && !uiState.config.globalIndexPointerEnabled && uiState.config.isArmed && uiState.config.commandsEnabled) GestureViewModel.AIR_POINTER_TARGETS else emptyList(),
                             hoveredAirTargetIndex = uiState.hoveredAirTargetIndex,
                             airTargetDwellProgress = uiState.airTargetDwellProgress,
                             modifier = Modifier.fillMaxSize()
@@ -687,29 +688,6 @@ fun TrackScreen(
                     )
                 }
 
-                // Minimal committed action toast centered at top of viewport
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = showBanner && uiState.lastBannerMessage.isNotBlank(),
-                    enter = fadeIn(),
-                    exit = fadeOut(),
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 12.dp)
-                ) {
-                    Surface(
-                        color = Color(0xEB141417),
-                        shape = RoundedCornerShape(4.dp),
-                        border = BorderStroke(1.dp, SignalAccent)
-                    ) {
-                        Text(
-                            text = uiState.lastBannerMessage,
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = TextPrimary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-
                 // Quick pose strip when running simulation in Track
                 if (uiState.useSimInTrack) {
                     LazyRow(
@@ -796,9 +774,15 @@ fun TrackScreen(
                     .fillMaxHeight()
                     .background(HairlineBorder)
             )
+            val statusBannerText = if (showBanner && uiState.lastBannerMessage.isNotBlank()) {
+                uiState.lastBannerMessage
+            } else {
+                null
+            }
             TrackControlDeck(
                 uiState = uiState,
                 activeFrame = activeFrame,
+                statusBannerText = statusBannerText,
                 viewModel = viewModel,
                 onNavigateToMap = onNavigateToMap,
                 modifier = Modifier.weight(0.85f).fillMaxHeight()
@@ -812,9 +796,15 @@ fun TrackScreen(
         ) {
             viewportContent(Modifier.weight(1f).fillMaxWidth())
             HorizontalDivider(thickness = 1.dp, color = HairlineBorder)
+            val statusBannerText = if (showBanner && uiState.lastBannerMessage.isNotBlank()) {
+                uiState.lastBannerMessage
+            } else {
+                null
+            }
             TrackControlDeck(
                 uiState = uiState,
                 activeFrame = activeFrame,
+                statusBannerText = statusBannerText,
                 viewModel = viewModel,
                 onNavigateToMap = onNavigateToMap,
                 modifier = Modifier.fillMaxWidth()
@@ -827,6 +817,7 @@ fun TrackScreen(
 private fun TrackControlDeck(
     uiState: AirGestureUiState,
     activeFrame: GestureFrameOutput?,
+    statusBannerText: String?,
     viewModel: GestureViewModel,
     onNavigateToMap: () -> Unit,
     modifier: Modifier = Modifier
@@ -848,18 +839,33 @@ private fun TrackControlDeck(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                 Text(
                     text = activeFrame?.stableGesture?.displayName ?: "No Hand Detected",
                     style = MaterialTheme.typography.titleLarge,
-                    color = TextPrimary
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+                val subtitleText = statusBannerText ?: activeFrame?.metrics?.let {
+                    "Mask ${it.extendedMask} · Pinch ${"%.2f".format(it.pinchRatio)} · Roll ${"%.0f".format(it.wristRollDeg)}°"
+                } ?: "Present hand in frame or switch to SIM"
+                val subtitleColor = when {
+                    statusBannerText == null -> TextMuted
+                    statusBannerText.contains("Disarmed", ignoreCase = true) ||
+                        statusBannerText.contains("View Only", ignoreCase = true) ||
+                        statusBannerText.contains("STANDBY", ignoreCase = true) ||
+                        statusBannerText.contains("→ OFF", ignoreCase = true) -> StatusWarn
+                    else -> SignalAccent
+                }
                 Text(
-                    text = activeFrame?.metrics?.let {
-                        "Mask ${it.extendedMask} · Pinch ${"%.2f".format(it.pinchRatio)} · Roll ${"%.0f".format(it.wristRollDeg)}°"
-                    } ?: "Present hand in frame or switch to SIM",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextMuted
+                    text = subtitleText,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = if (statusBannerText != null) FontWeight.Bold else FontWeight.Normal
+                    ),
+                    color = subtitleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             if ((activeFrame?.cooldownRemainingMs ?: 0L) > 0L) {
@@ -876,12 +882,21 @@ private fun TrackControlDeck(
                     )
                 }
             } else {
+                val commandsOn = uiState.config.commandsEnabled
                 Surface(
-                    color = if (isLiveAction) SignalAccent.copy(alpha = 0.16f) else ObsidianBg,
+                    color = when {
+                        !commandsOn -> StatusWarn.copy(alpha = 0.14f)
+                        isLiveAction -> SignalAccent.copy(alpha = 0.16f)
+                        else -> ObsidianBg
+                    },
                     shape = RoundedCornerShape(4.dp),
                     border = BorderStroke(
                         1.dp,
-                        if (isLiveAction) SignalAccent else HairlineBorder
+                        when {
+                            !commandsOn -> StatusWarn
+                            isLiveAction -> SignalAccent
+                            else -> HairlineBorder
+                        }
                     ),
                     modifier = Modifier.testTag("live_mapped_action_badge")
                 ) {
@@ -894,16 +909,26 @@ private fun TrackControlDeck(
                             modifier = Modifier
                                 .size(6.dp)
                                 .clip(CircleShape)
-                                .background(if (isLiveAction) SignalAccent else TextMuted)
+                                .background(
+                                    when {
+                                        !commandsOn -> StatusWarn
+                                        isLiveAction -> SignalAccent
+                                        else -> TextMuted
+                                    }
+                                )
                         )
                         Text(
-                            text = if (activeGesture == GestureType.NONE) {
-                                "READY"
-                            } else {
-                                "→ ${activeMappedAction.shortCode}"
+                            text = when {
+                                !commandsOn -> "PREVIEW"
+                                activeGesture == GestureType.NONE -> "READY"
+                                else -> "→ ${activeMappedAction.shortCode}"
                             },
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = if (isLiveAction) TextPrimary else TextMuted
+                            color = when {
+                                !commandsOn -> StatusWarn
+                                isLiveAction -> TextPrimary
+                                else -> TextMuted
+                            }
                         )
                     }
                 }
@@ -1390,6 +1415,7 @@ private fun TrackControlDeck(
         ) {
             item(key = "auto_hands_free") {
                 val isAutoOn = uiState.config.isArmed &&
+                    uiState.config.commandsEnabled &&
                     uiState.config.globalIndexPointerEnabled &&
                     uiState.config.pointerDwellClickEnabled &&
                     !uiState.config.autoSleepEnabled
@@ -1419,6 +1445,38 @@ private fun TrackControlDeck(
                             text = "FULL CTRL",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                             color = TextPrimary
+                        )
+                    }
+                }
+            }
+            item(key = "commands_toggle") {
+                val isCmdOn = uiState.config.commandsEnabled
+                Surface(
+                    onClick = { viewModel.setCommandsEnabled(!isCmdOn) },
+                    color = if (isCmdOn) StatusOk.copy(alpha = 0.18f) else StatusWarn.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(4.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isCmdOn) StatusOk else StatusWarn
+                    ),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("commands_toggle_button")
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 10.dp)
+                    ) {
+                        Text(
+                            text = if (isCmdOn) "CMD ON" else "CMD OFF",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (isCmdOn) StatusOk else StatusWarn
+                        )
+                        Text(
+                            text = if (isCmdOn) "EXECUTE" else "VIEW ONLY",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                            color = if (isCmdOn) TextPrimary else TextSecondary
                         )
                     }
                 }

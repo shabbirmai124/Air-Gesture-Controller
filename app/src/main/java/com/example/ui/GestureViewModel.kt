@@ -127,7 +127,7 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
         const val AIR_TARGET_COOLDOWN_MS = 900L
         const val GLOBAL_POINTER_DWELL_MS = 750L
         const val GLOBAL_POINTER_COOLDOWN_MS = 1_050L
-        const val GLOBAL_POINTER_STEADY_RADIUS = 0.036f
+        const val GLOBAL_POINTER_STEADY_RADIUS = 0.048f
 
         fun mapIndexTipToScreen(tipX: Float, tipY: Float, sensitivity: Float): Pair<Float, Float> {
             val s = sensitivity.coerceIn(1.0f, 2.2f)
@@ -269,7 +269,7 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
     private fun checkIdleAutoSleep(nowMs: Long) {
         val state = _uiState.value
         val cfg = state.config
-        if (cfg.autoSleepEnabled && cfg.isArmed && !state.isLabActive && !state.useSimInTrack &&
+        if (cfg.autoSleepEnabled && cfg.isArmed && cfg.commandsEnabled && !state.isLabActive && !state.useSimInTrack &&
             hasSeenHandInSession && (nowMs - lastHandSeenMs) >= IDLE_AUTO_SLEEP_MS
         ) {
             hasSeenHandInSession = false
@@ -420,7 +420,7 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
 
             // Optional Two-Hand Pinch-Spread Volume / Brightness control when BOTH hands actively pinch
             val isCameraPrimary = !_uiState.value.isLabActive && !_uiState.value.useSimInTrack
-            if (isCameraPrimary && cfg.isArmed && smoothedSecondary.size == 21 && output.isPinchLatched && output.metrics != null &&
+            if (isCameraPrimary && cfg.isArmed && cfg.commandsEnabled && smoothedSecondary.size == 21 && output.isPinchLatched && output.metrics != null &&
                 (cfg.controlMode == ControlMode.VOLUME || cfg.controlMode == ControlMode.BRIGHTNESS)
             ) {
                 val secMetrics = HandGeometry.extract(smoothedSecondary, aspectRatio)
@@ -549,12 +549,12 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
                 val (sx, sy) = mapIndexTipToScreen(tip.x, tip.y, cfg.pointerSensitivity)
                 var nextHovered: Int? = null
                 var nextDwell = 0f
-                val showGlobalPtr = cfg.isArmed && cfg.globalIndexPointerEnabled
+                val showGlobalPtr = cfg.isArmed && cfg.commandsEnabled && cfg.globalIndexPointerEnabled
                 var nextGlobalDwell = 0f
                 var globalClickBump = 0
                 var globalClickLabel = ""
 
-                if (cfg.isArmed && cfg.controlMode == ControlMode.CURSOR && !cfg.globalIndexPointerEnabled) {
+                if (cfg.isArmed && cfg.commandsEnabled && cfg.controlMode == ControlMode.CURSOR && !cfg.globalIndexPointerEnabled) {
                     val hitIdx = AIR_POINTER_TARGETS.indexOfFirst { t ->
                         cx in t.left..t.right && cy in t.top..t.bottom
                     }.takeIf { it >= 0 }
@@ -564,7 +564,7 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
                             hoveredTargetIdx = hitIdx
                             hoverStartMs = nowMs
                             nextDwell = 0f
-                        } else if ((nowMs - lastAirTargetFireMs) >= AIR_TARGET_COOLDOWN_MS) {
+                        } else if (cfg.pointerDwellClickEnabled && (nowMs - lastAirTargetFireMs) >= AIR_TARGET_COOLDOWN_MS) {
                             val elapsed = nowMs - hoverStartMs
                             nextDwell = (elapsed.toFloat() / AIR_TARGET_DWELL_MS.toFloat()).coerceIn(0f, 1f)
                             if (elapsed >= AIR_TARGET_DWELL_MS) {
@@ -574,6 +574,9 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
                                 nextDwell = 0f
                                 fireAirPointerTarget(target, output)
                             }
+                        } else {
+                            hoverStartMs = nowMs
+                            nextDwell = 0f
                         }
                     } else {
                         hoveredTargetIdx = null
@@ -642,7 +645,7 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
             }
 
             // Continuous Thumb-Index Span modulation (expand = UP, contract = DOWN) in Volume / Brightness mode
-            val canSpanDial = cfg.isArmed && lastTwoHandSpread == null && output.isInActiveZone && output.metrics != null &&
+            val canSpanDial = cfg.isArmed && cfg.commandsEnabled && lastTwoHandSpread == null && output.isInActiveZone && output.metrics != null &&
                 !cfg.globalIndexPointerEnabled &&
                 (cfg.controlMode == ControlMode.VOLUME || cfg.controlMode == ControlMode.BRIGHTNESS) &&
                 (output.stableGesture == GestureType.PINCH ||
@@ -722,7 +725,7 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
                 cfg.palmHeightVolumeEnabled &&
                 !cfg.globalIndexPointerEnabled &&
                 output.stableGesture == GestureType.OPEN_PALM
-            val isContinuousDragActive = !spanDroveUpdate && cfg.isArmed && lastTwoHandSpread == null && output.isInActiveZone && output.metrics != null &&
+            val isContinuousDragActive = !spanDroveUpdate && cfg.isArmed && cfg.commandsEnabled && lastTwoHandSpread == null && output.isInActiveZone && output.metrics != null &&
                 (cfg.controlMode == ControlMode.VOLUME || cfg.controlMode == ControlMode.BRIGHTNESS) &&
                 (output.isPinchLatched || isPalmHeightActive)
 
@@ -852,8 +855,9 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
         val cfg = _uiState.value.config
         val mappedAction = cfg.mappings[gesture] ?: SystemAction.NONE
 
-        // Safety gate: ROCK_ON (or whatever is mapped to TOGGLE_ARM) can toggle armed state even while in Standby
-        val canRun = cfg.isArmed || mappedAction == SystemAction.TOGGLE_ARM
+        // Safety gate: when commandsEnabled is OFF, no gesture (including TOGGLE_ARM) can execute commands.
+        // When commandsEnabled is ON, ROCK_ON (TOGGLE_ARM) can still toggle armed state while in Standby.
+        val canRun = cfg.commandsEnabled && (cfg.isArmed || mappedAction == SystemAction.TOGGLE_ARM)
         val detail: String
         var rippleBump = 0
 
@@ -874,7 +878,7 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
         val shouldGlobalPinchClick = cfg.globalIndexPointerEnabled && gesture == GestureType.PINCH && activeHoverTarget == null
 
         if (!canRun) {
-            detail = "Standby (Disarmed)"
+            detail = if (!cfg.commandsEnabled) "View Only (CMD OFF)" else "Standby (Disarmed)"
         } else if (activeHoverTarget != null) {
             lastAirTargetFireMs = SystemClock.uptimeMillis()
             hoverStartMs = lastAirTargetFireMs
@@ -1004,10 +1008,14 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
         screenDwellAnchorX = null
         screenDwellAnchorY = null
         screenDwellStartMs = 0L
+        hoveredTargetIdx = null
+        hoverStartMs = 0L
         hasSeenHandInSession = false
         _uiState.update {
             it.copy(
                 latestCameraFrame = null,
+                hoveredAirTargetIndex = null,
+                airTargetDwellProgress = 0f,
                 isIndexPointerVisible = false,
                 screenPointerDwellProgress = 0f,
                 isPalmHeightVolumeActive = false,
@@ -1032,11 +1040,15 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
         screenDwellAnchorX = null
         screenDwellAnchorY = null
         screenDwellStartMs = 0L
+        hoveredTargetIdx = null
+        hoverStartMs = 0L
         torchToggleHandler?.invoke(false)
         executor.syncTorchState(false)
         updateConfig { it.copy(isArmed = false) }
         _uiState.update {
             it.copy(
+                hoveredAirTargetIndex = null,
+                airTargetDwellProgress = 0f,
                 isIndexPointerVisible = false,
                 screenPointerDwellProgress = 0f,
                 isPalmHeightVolumeActive = false,
@@ -1096,7 +1108,7 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
 
     fun toggleFullHandsFreeAutomation() {
         val cur = _uiState.value.config
-        val isAutoOn = cur.isArmed && cur.globalIndexPointerEnabled && cur.pointerDwellClickEnabled && !cur.autoSleepEnabled
+        val isAutoOn = cur.isArmed && cur.commandsEnabled && cur.globalIndexPointerEnabled && cur.pointerDwellClickEnabled && !cur.autoSleepEnabled
         updateConfig { cfg ->
             if (isAutoOn) {
                 cfg.copy(
@@ -1106,6 +1118,7 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
             } else {
                 cfg.copy(
                     isArmed = true,
+                    commandsEnabled = true,
                     globalIndexPointerEnabled = true,
                     pointerDwellClickEnabled = true,
                     palmHeightVolumeEnabled = true,
@@ -1116,6 +1129,34 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update {
             it.copy(
                 lastBannerMessage = if (isAutoOn) "Auto Hands-Free → OFF" else "Auto Hands-Free → ON",
+                lastBannerTimestampMs = SystemClock.uptimeMillis()
+            )
+        }
+    }
+
+    /**
+     * Master command execution toggle: when OFF, gestures remain live in preview/telemetry
+     * but zero actions, continuous modulations, or pointer clicks execute.
+     * Turning it ON re-enables both commands and armed state immediately.
+     */
+    fun setCommandsEnabled(enabled: Boolean) {
+        if (!enabled) {
+            hoveredTargetIdx = null
+            hoverStartMs = 0L
+            lastTwoHandSpread = null
+        }
+        updateConfig { cfg ->
+            if (enabled) {
+                cfg.copy(commandsEnabled = true, isArmed = true)
+            } else {
+                cfg.copy(commandsEnabled = false)
+            }
+        }
+        _uiState.update {
+            it.copy(
+                hoveredAirTargetIndex = if (!enabled) null else it.hoveredAirTargetIndex,
+                airTargetDwellProgress = if (!enabled) 0f else it.airTargetDwellProgress,
+                lastBannerMessage = if (enabled) "Commands → ON (Control Active)" else "Commands → OFF (View Only)",
                 lastBannerTimestampMs = SystemClock.uptimeMillis()
             )
         }
@@ -1310,17 +1351,19 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
         )
         val modeOrArmReset = normalized.controlMode != prev.controlMode ||
             !normalized.isArmed ||
+            !normalized.commandsEnabled ||
             normalized.globalIndexPointerEnabled != prev.globalIndexPointerEnabled
         if (modeOrArmReset) {
             lastPinchControlY = null
             lastThumbIndexRatio = null
+            lastTwoHandSpread = null
             lastAppliedVolumePct = -1f
             lastAppliedBrightnessPct = -1f
             screenDwellAnchorX = null
             screenDwellAnchorY = null
             screenDwellStartMs = 0L
         }
-        if (normalized.isArmed && !prev.isArmed) {
+        if ((normalized.isArmed && !prev.isArmed) || (normalized.commandsEnabled && !prev.commandsEnabled)) {
             hasSeenHandInSession = false
             lastHandSeenMs = SystemClock.uptimeMillis()
         }
@@ -1335,7 +1378,7 @@ class GestureViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update {
             it.copy(
                 config = normalized,
-                isIndexPointerVisible = if (!normalized.isArmed || !normalized.globalIndexPointerEnabled) false else it.isIndexPointerVisible,
+                isIndexPointerVisible = if (!normalized.isArmed || !normalized.commandsEnabled || !normalized.globalIndexPointerEnabled) false else it.isIndexPointerVisible,
                 screenPointerDwellProgress = if (modeOrArmReset) 0f else it.screenPointerDwellProgress,
                 isPalmHeightVolumeActive = if (modeOrArmReset) false else it.isPalmHeightVolumeActive,
                 isSpanControlActive = if (modeOrArmReset) false else it.isSpanControlActive
